@@ -63,7 +63,9 @@ private var fullscreenInProgress = false
 internal fun publishFullscreenClose(event: String, attributes: Map<String, Any>) {
     if (event != Event.CLOSE.wire || attributes["ad_format"] == AdFormat.NATIVE.wire) return
     val sessionId = attributes["session_id"] as? String ?: return
-    // 兼容只通过 ad_close 事件通知关闭的适配器。
+    // 不要删除：已发布的 ReMax ads-core AAR 会发 ad_close，但 R8 移除了对 ShowListener.onClose
+    // （以及 onClick）的调用，与适配器无关。已在 alpha01 字节码中确认；alpha02 的混淆规则对
+    // ShowListener 仍是 allowoptimization。SDK 改为 -keep interface 并验证 onClose 会回调后才能删。
     // 等 SDK 处理完当前关闭消息。正常回调若先完成，事件不会重复续接。
     fullscreenCloseHandler.post { fullscreenCloses.tryEmit(sessionId) }
 }
