@@ -2,6 +2,7 @@ package com.example.aicleanphonestorage.feature.startup
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import com.example.aicleanphonestorage.app.ad.AdEntrySkip
 import io.docview.push.NotificationDestination
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +31,7 @@ class StartupAdPreparationTest {
         test(prepareColdAds = { awaitForeground ->
             awaitForeground()
             requests++
-            true
+            null
         }) { vm ->
             vm.loadingVisibilityChanged(true)
             vm.startAdPreparation()
@@ -46,7 +47,7 @@ class StartupAdPreparationTest {
 
     @Test
     fun preparationAndPermissionAreIndependent() {
-        val inventory = CompletableDeferred<Boolean>()
+        val inventory = CompletableDeferred<AdEntrySkip?>()
         var loads = 0
         test(prepareColdAds = { awaitForeground ->
             awaitForeground()
@@ -66,7 +67,7 @@ class StartupAdPreparationTest {
 
             runCurrent()
             assertEquals(1, loads)
-            inventory.complete(true)
+            inventory.complete(null)
             runCurrent()
             assertTrue(vm.state.value.adPreparationCompleted)
             assertFalse(vm.state.value.permissionCompleted)
@@ -80,7 +81,7 @@ class StartupAdPreparationTest {
 
     @Test
     fun permissionResultDoesNotSkipPendingInventory() {
-        val inventory = CompletableDeferred<Boolean>()
+        val inventory = CompletableDeferred<AdEntrySkip?>()
         test(prepareColdAds = { inventory.await() }) { vm ->
             vm.loadingVisibilityChanged(true)
             vm.visibilityChanged(true)
@@ -90,7 +91,7 @@ class StartupAdPreparationTest {
             assertFalse(vm.state.value.adPreparationCompleted)
             assertNull(vm.beginAd())
 
-            inventory.complete(true)
+            inventory.complete(null)
             runCurrent()
             assertNotNull(vm.beginAd())
         }
@@ -102,7 +103,7 @@ class StartupAdPreparationTest {
         test(prepareColdAds = { awaitForeground ->
             awaitForeground()
             loads++
-            true
+            null
         }) { vm ->
             vm.startAdPreparation()
             advanceTimeBy(1_500)
@@ -198,7 +199,7 @@ class StartupAdPreparationTest {
         test(prepareColdAds = { awaitForeground ->
             awaitForeground()
             delay(4_000)
-            true
+            null
         }) { vm ->
             vm.loadingVisibilityChanged(true)
             vm.visibilityChanged(true)
@@ -242,7 +243,7 @@ class StartupAdPreparationTest {
     }
 
     private fun test(
-        prepareColdAds: suspend (awaitForeground: suspend () -> Unit) -> Boolean,
+        prepareColdAds: suspend (awaitForeground: suspend () -> Unit) -> AdEntrySkip?,
         block: TestScope.(StartupViewModel) -> Unit,
     ) = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))

@@ -37,6 +37,13 @@ internal object PageTelemetry {
         page: () -> String,
         permission: suspend () -> String = { "none" },
     ): () -> Unit {
+        // 仅接收首页显式转交的启动关联，普通手动打开功能不计入启动漏斗。
+        StartupTrace.read(activity.intent)?.let { trace ->
+            val journey = activity.startupLandingJourney()
+            journey.adopt(trace)
+            activity.observeStartupDeparture(journey)
+            activity.whenStartupLandingVisible { journey.land("feature", terminal = true) }
+        }
         val state = ViewModelProvider(activity)[PageVisitState::class.java]
         val refresh: () -> Unit = refresh@{
             if (activity.isFinishing || activity.isDestroyed ||

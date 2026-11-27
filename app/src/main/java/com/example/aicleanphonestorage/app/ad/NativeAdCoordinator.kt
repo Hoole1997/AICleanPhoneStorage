@@ -7,6 +7,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import com.remax.ads.AdFormat
 import kotlinx.coroutines.Job
 
 /** 管理原生容器的请求和释放。GONE 的容器也能开始加载。 */
@@ -16,15 +17,14 @@ internal class NativeAdCoordinator(
     private val slotKey: String,
     private val lifecycleOwner: LifecycleOwner = activity,
     private val retainResultOnDetach: Boolean = false,
-    private val request: (String, ViewGroup, (Boolean) -> Unit) -> Job = { slot, view, complete ->
-        activity.loadNative(slot, view, call = complete)
-    },
+    private val request: ((String, ViewGroup, (Boolean) -> Unit) -> Job)? = null,
 ) : DefaultLifecycleObserver, View.OnAttachStateChangeListener {
     private var disposed = false
     private var attempted = false
     private var completed = false
     private var loading: Job? = null
     private var generation = 0L
+    private var pendingEntry: AdEntryAttempt? = null
 
     init {
         lifecycleOwner.lifecycle.addObserver(this)
@@ -59,7 +59,19 @@ internal class NativeAdCoordinator(
         attempted = true
         completed = false
         val token = ++generation
-        loading = request(slotKey, container) { if (generation == token) completed = true }
+        val complete: (Boolean) -> Unit = {
+            if (generation == token) {
+                completed = true
+                pendingEntry = null
+            }
+        }
+        loading = if (request != null) {
+            request.invoke(slotKey, container, complete)
+        } else {
+            // detach/onStop 可能只是暂时中断。未决机会随同一容器复用，最终释放时才记录取消。
+            val entry = pendingEntry ?: AdEntryAttempt(slotKey, AdFormat.NATIVE).also { pendingEntry = it }
+            activity.loadNative(slotKey, container, entry, complete)
+        }
     }
 
     override fun onStop(owner: LifecycleOwner) {
@@ -77,6 +89,8 @@ internal class NativeAdCoordinator(
     fun dispose() {
         if (disposed) return
         disposed = true
+        pendingEntry?.skip(AdEntrySkip.CONTAINER_RELEASED)
+        pendingEntry = null
         container.removeOnAttachStateChangeListener(this)
         clearRequest()
         lifecycleOwner.lifecycle.removeObserver(this)

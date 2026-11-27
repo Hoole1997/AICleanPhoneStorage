@@ -151,19 +151,19 @@ internal object AdSdkInitializer {
     }
 
     /** 前台启动时提交各类型预请求。开屏展示阶段观察已有库存。 */
-    suspend fun prepareColdStartup(awaitForeground: suspend () -> Unit): Boolean {
-        val sdk = awaitReady() ?: return false
+    suspend fun prepareColdStartup(awaitForeground: suspend () -> Unit): AdEntrySkip? {
+        val sdk = awaitReady() ?: return AdEntrySkip.SDK_UNAVAILABLE
         // 全新安装可能先拿到本地默认配置。给首份远端配置机会，缺省点位仍关闭。
         if (sdk.config.slots == null) appliedConfig.first { it > 0 }
         awaitForeground()
         currentCoroutineContext().ensureActive()
 
         val submitted = requestWarmup(sdk)
-        if (!isAdSlotEnabled("splash")) return false
+        if (!isAdSlotEnabled("splash")) return AdEntrySkip.SLOT_DISABLED
         val slot = sdk.appOpen("splash")
         if (AdFormat.OPEN !in submitted && !slot.isReady()) slot.load()
         Log.d(TAG, "Startup splash: early request dispatched")
-        return true
+        return null
     }
 
     private fun requestWarmup(sdk: ReMax): Set<AdFormat> = warmup.request(sdk.config) { format, position ->

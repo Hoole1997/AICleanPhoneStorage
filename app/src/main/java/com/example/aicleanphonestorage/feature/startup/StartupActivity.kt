@@ -17,6 +17,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.aicleanphonestorage.core.analytics.observeStartupDeparture
+import com.example.aicleanphonestorage.core.analytics.whenStartupLandingVisible
+import com.example.aicleanphonestorage.core.lifecycle.ForegroundTransitionGuard
 import com.example.aicleanphonestorage.R
 import com.example.aicleanphonestorage.app.CleanApplication
 import com.example.aicleanphonestorage.app.ad.HotStartAdLog
@@ -106,6 +109,10 @@ class StartupActivity : AppCompatActivity() {
         }
         ViewCompat.requestApplyInsets(binding.root)
         if (!model.hasEntry()) model.accept(incoming)
+        val startupModel = model
+        observeStartupDeparture(startupModel.journey, adSubmitted = { startupModel.adSubmitted },
+            externalTransition = { ForegroundTransitionGuard.blockedExcept("splash:splash") })
+        whenStartupLandingVisible { model.journey.step("splash_visible", updateStage = false) }
         reportNotificationEntry()
         if (model.entry().hotStart) {
             HotStartAdLog.event("startup_created mode=hot restored=${savedInstanceState != null}")
@@ -180,19 +187,22 @@ class StartupActivity : AppCompatActivity() {
         val entry = model.consume() ?: return
         if (entry.hotStart) {
             HotStartAdLog.event("startup_finished destination=caller")
+            StartupHotReturn.dispatched(entry.hotReturnKey, model.journey.route("return_to_caller"))
             StartupNavigation.returnToCaller(this, animate = renderer.transitionsEnabled)
         }
         else if (entry.uninstallRetention && model.state.value.retentionAllowed == true) {
             (application as CleanApplication).container.uninstallRetention.recordEntry()
-            StartupNavigation.openRetention(this)
+            StartupNavigation.openRetention(this, model.journey.route("retention_offer"))
         }
         else if (model.state.value.newUserFlow == true && entry.launcher)
-            StartupNavigation.openDeviceScan(this)
-        else StartupNavigation.openHome(this, entry, animate = renderer.transitionsEnabled)
+            StartupNavigation.openDeviceScan(this, model.journey.route("device_scan"))
+        else StartupNavigation.openHome(this, entry, animate = renderer.transitionsEnabled,
+            trace = model.journey.route("home", entry.destination))
     }
 
     private fun advanceStartup() {
         if (::pushPermission.isInitialized && canRequestNotificationPermission() && !model.state.value.permissionCompleted) {
+            model.journey.step("splash_permission_waiting")
             // 兼容活动重建时已保存的授权结果。请求和排队的恢复都使用同一前置条件。
             if (pushPermissionModel.state.value.completed) model.permissionFinished()
             else {

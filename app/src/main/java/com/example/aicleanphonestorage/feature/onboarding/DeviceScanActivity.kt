@@ -14,6 +14,10 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.aicleanphonestorage.core.analytics.StartupTrace
+import com.example.aicleanphonestorage.core.analytics.observeStartupDeparture
+import com.example.aicleanphonestorage.core.analytics.startupLandingJourney
+import com.example.aicleanphonestorage.core.analytics.whenStartupLandingVisible
 import com.example.aicleanphonestorage.R
 import com.example.aicleanphonestorage.app.CleanApplication
 import com.example.aicleanphonestorage.app.ad.InterstitialActions
@@ -36,9 +40,12 @@ class DeviceScanActivity : AppCompatActivity() {
     private lateinit var renderer: DeviceScanRenderer
     private lateinit var ads: InterstitialActions
     private var navigating = false
+    private val journey by lazy { startupLandingJourney() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        journey.adopt(StartupTrace.read(intent))
+        observeStartupDeparture(journey)
         // 进程死亡后从系统任务栈恢复时也回启动页，由持久化阶段决定是否再次扫描。
         // 若已进入插屏，直接恢复首页，不重放那次点击或广告。
         if (model.processRestored) {
@@ -48,10 +55,15 @@ class DeviceScanActivity : AppCompatActivity() {
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { false }
                 if (pending) {
+                    journey.exit("device_scan_restart", terminal = true)
                     startActivity(StartupNavigation.startupIntent(this@DeviceScanActivity,
-                        StartupEntry(NotificationDestination.HOME, launcher = true)))
+                        StartupEntry(NotificationDestination.HOME, launcher = true, deviceScanRestore = true)))
                     finish()
-                } else StartupNavigation.openHome(this@DeviceScanActivity, StartupEntry(NotificationDestination.HOME), false)
+                } else {
+                    journey.step("device_scan_resume_home")
+                    StartupNavigation.openHome(this@DeviceScanActivity, StartupEntry(NotificationDestination.HOME),
+                        false, trace = journey.route("home", NotificationDestination.HOME))
+                }
             }
             return
         }
@@ -59,6 +71,7 @@ class DeviceScanActivity : AppCompatActivity() {
             SystemBarStyle.light(Color.TRANSPARENT, Color.BLACK))
         val binding = ScreenDeviceScanBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        whenStartupLandingVisible { journey.land("device_scan") }
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             binding.scanScroll.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -71,14 +84,29 @@ class DeviceScanActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(binding.root)
         renderer = DeviceScanRenderer(binding)
         ads = InterstitialActions(this)
-        ads.register(START_CLEAN) { model.adFinished() }
+        ads.register(START_CLEAN) {
+            journey.step("device_scan_interstitial_released")
+            model.adFinished()
+        }
         binding.scanAction.setOnClickListener {
-            if (model.state.value.engineFailed) model.retry() else model.startClean()
+            val state = model.state.value
+            if (state.engineFailed) {
+                journey.step("device_scan_retry")
+                model.retry()
+            } else if (state.complete && !state.continuing) {
+                journey.step("device_scan_start_clean")
+                model.startClean()
+            }
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 model.state.collect {
                     renderer.render(it)
+                    when {
+                        it.engineFailed -> journey.step("device_scan_failed")
+                        it.savingFailed -> journey.step("device_scan_save_failed")
+                        it.complete -> journey.step("device_scan_ready")
+                    }
                     continueIfReady()
                 }
             }
@@ -90,9 +118,11 @@ class DeviceScanActivity : AppCompatActivity() {
             !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) || !this::ads.isInitialized) return
         if (model.state.value.navigateHome) {
             navigating = true
-            StartupNavigation.openHome(this, StartupEntry(NotificationDestination.HOME), android.animation.ValueAnimator.areAnimatorsEnabled())
+            StartupNavigation.openHome(this, StartupEntry(NotificationDestination.HOME),
+                android.animation.ValueAnimator.areAnimatorsEnabled(), trace = journey.route("home", NotificationDestination.HOME))
         } else if (!ads.busy && model.takeAdRequest()) {
-            ads.run(START_CLEAN, START_CLEAN)
+            journey.step("device_scan_interstitial_requested")
+            ads.run(START_CLEAN, START_CLEAN, startupId = journey.activeId)
         }
     }
 

@@ -37,14 +37,14 @@ internal class RetentionSettingsCoordinator(private val activity: AppCompatActiv
         })
     }
 
-    fun launch() {
-        if (busy || !activity.hasWindowFocus() || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+    fun launch(): Boolean {
+        if (busy || !activity.hasWindowFocus() || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return false
         state.pending = true
         guard = ForegroundTransitionGuard.hold("retention_app_settings")
         changed(false)
-        try { launcher.launch(intent(activity.packageName)) }
-        catch (_: android.content.ActivityNotFoundException) { failed() }
-        catch (_: SecurityException) { failed() }
+        return try { launcher.launch(intent(activity.packageName)); true }
+        catch (_: android.content.ActivityNotFoundException) { failed(); false }
+        catch (_: SecurityException) { failed(); false }
     }
 
     private fun failed() { state.pending = false; release(); changed(true) }

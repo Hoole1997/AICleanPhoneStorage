@@ -61,7 +61,7 @@ class InterstitialLoadingCloseDeviceTest {
                 renderer.render(model.state.value)
                 binding.speedAgain.setOnClickListener { nextClicks++; model.testAgain() }
                 ads = InterstitialActions(activity) { position, callback ->
-                    requestJob = activity.launchInterstitialRequest(position, { calls++; callback(it) }) { loading ->
+                    requestJob = activity.launchInterstitialRequest(position, { calls++; callback(it) }) { loading, _ ->
                         loading.show()
                         val success = response.await()
                         wouldShowAd++
@@ -116,7 +116,7 @@ class InterstitialLoadingCloseDeviceTest {
             lateinit var job: Job
             lateinit var loading: InterstitialLoadingDialog
             scenario.onActivity { activity ->
-                job = activity.launchInterstitialRequest("test-auto-hide", { calls++; result = it }) { dialog ->
+                job = activity.launchInterstitialRequest("test-auto-hide", { calls++; result = it }) { dialog, _ ->
                     loading = dialog
                     loading.show()
                     response.await()

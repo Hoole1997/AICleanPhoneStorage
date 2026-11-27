@@ -13,13 +13,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 /** 使用用户提供的 AdExt；广告关闭/失败都只标记就绪，页面恢复后才执行当前 Activity 的业务回调。 */
 internal class InterstitialActions(
     private val activity: AppCompatActivity,
-    private val request: (String, (Boolean) -> Unit) -> Unit = { position, call ->
-        // SDK 可从云端获取广告 ID，展示入口不按本地配置是否为空进行拦截。
-        activity.loadInterstitial(
-            positionName = position,
-            call = call,
-        )
-    },
+    private val request: ((String, (Boolean) -> Unit) -> Unit)? = null,
 ) {
     private val state = ViewModelProvider(activity)[InterstitialActionState::class.java]
     private val handlers = mutableMapOf<String, (Long) -> Unit>()
@@ -42,14 +36,16 @@ internal class InterstitialActions(
         drain()
     }
 
-    fun run(action: String, position: String?, payload: Long = 0) {
+    fun run(action: String, position: String?, payload: Long = 0, startupId: String? = null) {
         if (action !in handlers || activity.isFinishing || activity.isDestroyed) return
         val id = state.begin(action, payload) ?: return
         // 回调只捕获不含 UI 的 ViewModel；旧 Activity 重建后回调仍可由新 Activity 续接。
         val requestState = state
         // 来源暂未恢复时不猜测广告位；仍经过同一生命周期回调流程继续业务。
+        val complete: (Boolean) -> Unit = { requestState.complete(id) }
         if (position == null) requestState.complete(id)
-        else request(position) { requestState.complete(id) }
+        else if (request != null) request.invoke(position, complete)
+        else activity.loadInterstitial(position, startupId, complete)
     }
 
     private fun drain() {

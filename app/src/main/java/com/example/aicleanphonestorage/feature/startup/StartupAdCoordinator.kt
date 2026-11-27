@@ -8,6 +8,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.example.aicleanphonestorage.app.ad.AdEntryAttempt
+import com.example.aicleanphonestorage.app.ad.AdEntrySkip
 import com.example.aicleanphonestorage.app.ad.FullscreenAdRequest
 import com.example.aicleanphonestorage.app.ad.HotStartAdLog
 import com.example.aicleanphonestorage.app.ad.canPresentAdIn
@@ -22,7 +24,8 @@ internal class StartupAdCoordinator(
     private val root: View,
     private val model: StartupViewModel,
     private val request: (String, FullscreenAdRequest, (Boolean) -> Unit) -> (() -> Unit) = { position, gate, call ->
-        val job = activity.loadSplash(positionName = position, hotStart = model.entry().hotStart, request = gate, call = call)
+        val job = activity.loadSplash(positionName = position, hotStart = model.entry().hotStart,
+            request = gate, attempt = model.adAttempt(), call = call)
         val cancel: () -> Unit = { job.cancel() }
         cancel
     },
@@ -31,7 +34,7 @@ internal class StartupAdCoordinator(
 ) {
     private var scheduled = false
     private var preDraw: OneShotPreDrawListener? = null
-    private class ActiveRequest(val id: Long, val gate: FullscreenAdRequest) {
+    private class ActiveRequest(val id: Long, val gate: FullscreenAdRequest, val entry: AdEntryAttempt) {
         var cancelJob: (() -> Unit)? = null
     }
 
@@ -50,7 +53,7 @@ internal class StartupAdCoordinator(
                     state.canPresentAd(id) && hasPresentationWindow() && slotEnabled(PLACEMENT)
                 },
                 submitted = { state.adSubmitted(id) },
-            ))
+            ), model.adAttempt())
             activeRequest = active
             // 完成回调只持有 ViewModel 和编号，旧页面毁掉后也不会把新的请求当成旧请求处理。
             active.cancelJob = request(PLACEMENT, active.gate) { success ->
@@ -73,6 +76,9 @@ internal class StartupAdCoordinator(
                 if (!active.gate.blocksCancellation) {
                     active.gate.cancelBeforeShow()
                     model.adHostPaused(active.id)
+                    model.state.value.adWaitDeadline
+                        ?.takeIf { it.requestId == active.id }
+                        ?.let { active.entry.skip(it.skipReason(active.entry)) }
                 }
             }
             override fun onDestroy(owner: LifecycleOwner) {
@@ -85,8 +91,11 @@ internal class StartupAdCoordinator(
                     stop(active)
                     model.adFinished(active.id)
                 } else if (model.state.value.adWaitDeadline?.requestId == active.id) {
+                    val deadline = model.state.value.adWaitDeadline
+                    active.entry.skip(deadline?.skipReason(active.entry) ?: AdEntrySkip.HOST_DESTROYED)
                     model.adWaitReleased(active.id) { stop(active) }
                 } else {
+                    active.entry.skip(AdEntrySkip.HOST_DESTROYED)
                     stop(active)
                     model.adFinished(active.id)
                 }
@@ -122,9 +131,16 @@ internal class StartupAdCoordinator(
         }
         active.gate.cancelBeforeShow()
         activeRequest = null
+        active.entry.skip(deadline.skipReason(active.entry))
         android.util.Log.d("CleanAds", "Startup splash: cancelled before submission reason=${deadline.reason}")
         // 先让门闩拒绝迟到的展示，再锁定业务终态。协程取消回调只能命中旧编号。
         model.adWaitReleased(active.id) { stop(active) }
+    }
+
+    private fun StartupAdWaitDeadline.skipReason(entry: AdEntryAttempt) = when (reason) {
+        StartupAdWaitEnd.OFFLINE -> AdEntrySkip.STARTUP_OFFLINE
+        StartupAdWaitEnd.TIME_LIMIT -> entry.timeoutReason
+        StartupAdWaitEnd.HOST_PAUSED -> AdEntrySkip.HOST_PAUSED
     }
 
     private fun stop(active: ActiveRequest) {

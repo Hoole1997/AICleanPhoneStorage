@@ -5,19 +5,23 @@ import com.example.aicleanphonestorage.app.risk.DeviceRiskRuntime
 
 internal object HotStartAdEligibility {
     @MainThread
-    suspend fun allowed(): Boolean {
-        if (!isAdSlotEnabled("splash")) return false
-        val ads = AdSdkInitializer.ads ?: return false
+    suspend fun rejection(): AdEntrySkip? {
+        if (!isAdSlotEnabled("splash")) return AdEntrySkip.SLOT_DISABLED
+        val ads = AdSdkInitializer.ads ?: return AdEntrySkip.SDK_UNAVAILABLE
         val slot = ads.appOpen("splash")
         // SDK 的 readiness 同时检查实际库存及当前平台/频控。无库存时只补货，不打开热启动页。
-        val ready = if (slot.isReady()) {
+        val reason = if (slot.isReady()) {
             DeviceRiskRuntime.awaitInitialDecision()
-            isAdSlotEnabled("splash") && slot.isReady()
+            when {
+                !isAdSlotEnabled("splash") -> AdEntrySkip.SLOT_DISABLED
+                !slot.isReady() -> AdEntrySkip.HOT_START_NOT_READY
+                else -> null
+            }
         } else {
             slot.load()
-            false
+            AdEntrySkip.HOT_START_NOT_READY
         }
-        HotStartAdLog.event("eligibility_decision slot=splash ready=$ready")
-        return ready
+        HotStartAdLog.event("eligibility_decision slot=splash ready=${reason == null}")
+        return reason
     }
 }

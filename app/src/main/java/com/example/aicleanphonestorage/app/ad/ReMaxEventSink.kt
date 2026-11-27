@@ -12,7 +12,6 @@ import kotlinx.coroutines.launch
 import net.corekit.core.ads.RevenueAdData
 import net.corekit.core.ads.RevenueAdManager
 import net.corekit.core.ads.RevenueInfo
-import net.corekit.core.report.ReportDataManager
 
 /** ReMax 只发一次结算事件。分析、收益和 Collect 继续使用各自的既有入口。 */
 internal class ReMaxEventSink(application: Application) : EventSink {
@@ -27,20 +26,16 @@ internal class ReMaxEventSink(application: Application) : EventSink {
         when (name) {
             Event.IMPRESSION.wire -> {
                 val data = attributes.revenue()
+                AdAnalytics.reportSdk(name, attributes, thinkingOnly = true)
                 if (data != null) collect?.sendImpression(data)
                 // 保留仅数数接收曝光事件的口径；既有 Revenue Reporter 可能阻塞等待初始化。
-                reporting.launch {
-                    if (ReportDataManager.isInitialized()) {
-                        ReportDataManager.reportDataByName("ThinkingData", name, attributes)
-                    }
-                    if (data != null) RevenueAdManager.reportAdRevenue(data)
-                }
+                if (data != null) reporting.launch { RevenueAdManager.reportAdRevenue(data) }
             }
             Event.CLICK.wire -> {
-                AdAnalytics.report(name, attributes)
+                AdAnalytics.reportSdk(name, attributes)
                 attributes.revenue()?.let { collect?.sendClick(it) }
             }
-            else -> AdAnalytics.report(name, attributes)
+            else -> AdAnalytics.reportSdk(name, attributes)
         }
     }
 

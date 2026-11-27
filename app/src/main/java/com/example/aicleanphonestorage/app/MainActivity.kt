@@ -35,6 +35,8 @@ import com.example.aicleanphonestorage.feature.home.ui.HomeUiActions
 import com.example.aicleanphonestorage.feature.home.ui.HomeRenderer
 import com.example.aicleanphonestorage.feature.home.ui.HomeTool
 import com.example.aicleanphonestorage.feature.home.ui.HomeEntryActions
+import com.example.aicleanphonestorage.feature.home.ui.HomeStartupJourney
+import com.example.aicleanphonestorage.feature.home.ui.startupDestination
 import com.example.aicleanphonestorage.feature.home.ui.HomeViewModel
 import com.example.aicleanphonestorage.feature.networktraffic.ui.NetworkTrafficActivity
 import com.example.aicleanphonestorage.feature.networktraffic.ui.NetworkTrafficEntryCoordinator
@@ -53,6 +55,8 @@ import com.example.aicleanphonestorage.feature.startup.StartupNavigation
 
 /** 只负责窗口和生命周期。系统状态栏由 Android 绘制，不用设计稿的 iOS 图标/时间冒充。 */
 class MainActivity : AppCompatActivity() {
+    private val launchJourney by lazy { startupLandingJourney() }
+    private val homeStartup by lazy { HomeStartupJourney(launchJourney) }
     private val sceneHints: com.example.aicleanphonestorage.feature.push.SceneNotificationHints by viewModels {
         viewModelFactory { initializer { com.example.aicleanphonestorage.feature.push.SceneNotificationHints(createSavedStateHandle()) } }
     }
@@ -177,6 +181,9 @@ class MainActivity : AppCompatActivity() {
         )
         val binding = ScreenHomeBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        homeStartup.accept(intent, replaceMissing = savedInstanceState == null)
+        observeStartupDeparture(launchJourney)
+        whenStartupLandingVisible { homeStartup.reached() }
         // 真正到达首页才结束未完成引导（包括远程关闭后的原有启动路径）。
         lifecycleScope.launch {
             try { (application as CleanApplication).container.newUserFlow.homeReached() }
@@ -199,7 +206,7 @@ class MainActivity : AppCompatActivity() {
                 permissionFlow,
                 (application as CleanApplication).container.permissionAccess,
             )
-        homeEntryAds = HomeEntryInterstitials(this)
+        homeEntryAds = HomeEntryInterstitials(this, startupIdFor = homeStartup::interstitialRequested)
         trafficEntryCoordinator =
             NetworkTrafficEntryCoordinator(
                 this,
@@ -207,7 +214,7 @@ class MainActivity : AppCompatActivity() {
                 (application as CleanApplication).container.trafficSnapshotTransfer,
                 permissions,
                 homeEntryAds,
-                decorateIntent = { sceneHints.transfer(NotificationDestination.NETWORK, it) },
+                decorateIntent = { decorateStartupFeature(NotificationDestination.NETWORK, it) },
                 onOpened = { homeViewModel.onFeatureEntered(HomeBadge.NetworkTraffic) },
             )
         notificationCoordinator =
@@ -217,40 +224,43 @@ class MainActivity : AppCompatActivity() {
                 (application as CleanApplication).container.notificationCatalogTransfer,
                 permissions,
                 homeEntryAds,
+                decorateIntent = { homeStartup.forward(NotificationDestination.NOTIFICATION_CLEANER, it) },
                 onOpened = { homeViewModel.onFeatureEntered(HomeBadge.ClearNotifications) },
             )
         cleanupCoordinator = CleanupEntryCoordinator(this, cleanupEntry, permissions, homeEntryAds,
             decorateIntent = { feature, target ->
-                val destination = when (feature) {
-                    com.example.aicleanphonestorage.feature.filecleaner.data.CleanupFeature.SCREENSHOTS -> NotificationDestination.SCREENSHOTS
-                    com.example.aicleanphonestorage.feature.filecleaner.data.CleanupFeature.LARGE_FILES -> NotificationDestination.LARGE_FILES
+                val destination = feature.startupDestination()
+                val sceneDestination = when (destination) {
+                    NotificationDestination.SCREENSHOTS, NotificationDestination.LARGE_FILES -> destination
                     else -> NotificationDestination.CLEAN
                 }
-                sceneHints.transfer(destination, target)
+                sceneHints.transfer(sceneDestination, target)
+                homeStartup.forward(destination, target)
             },
             onOpened = { feature -> homeViewModel.onFeatureEntered(HomeBadge.of(feature)) })
-        observeEntryState(cleanupEntry.state, cleanupCoordinator::render)
+        observeEntryState(cleanupEntry.state) { homeStartup.observe(it); cleanupCoordinator.render(it) }
         appManagerCoordinator =
             AppManagerEntryCoordinator(
                 this,
                 appManagerEntry,
                 (application as CleanApplication).container.appManagerTransfer,
                 homeEntryAds,
-                decorateIntent = { sceneHints.transfer(NotificationDestination.APP_MANAGER, it) },
+                decorateIntent = { decorateStartupFeature(NotificationDestination.APP_MANAGER, it) },
                 onOpened = { homeViewModel.onFeatureEntered(HomeBadge.AppManager) },
             )
-        observeEntryState(appManagerEntry.state, appManagerCoordinator::render)
+        observeEntryState(appManagerEntry.state) { homeStartup.observe(it); appManagerCoordinator.render(it) }
         batteryCoordinator = BatteryEntryCoordinator(
             this,
             batteryEntry,
             (application as CleanApplication).container.batteryTransfer,
-            decorateIntent = { sceneHints.transfer(NotificationDestination.BATTERY, it) },
+            decorateIntent = { decorateStartupFeature(NotificationDestination.BATTERY, it) },
             onOpened = { homeViewModel.onFeatureEntered(HomeBadge.BatteryInfo) },
         )
-        observeEntryState(batteryEntry.state, batteryCoordinator::render)
+        observeEntryState(batteryEntry.state) { homeStartup.observe(it); batteryCoordinator.render(it) }
         malwareEntry = com.example.aicleanphonestorage.feature.malware.ui.MalwareEntryCoordinator(this, malwareEntryModel, permissions,
+            decorateIntent = { homeStartup.forward(NotificationDestination.MALWARE, it) },
             onOpened = { homeViewModel.onFeatureEntered(HomeBadge.MalwareScan) })
-        observeEntryState(malwareEntryModel.state, malwareEntry::render)
+        observeEntryState(malwareEntryModel.state) { homeStartup.observe(it); malwareEntry.render(it) }
         homeActions = HomeEntryActions(
             permissions, trafficEntry, notificationEntry, cleanupEntry, appManagerEntry, batteryEntry, malwareEntry,
             cancelPendingAd = homeEntryAds::cancelPending,
@@ -268,11 +278,17 @@ class MainActivity : AppCompatActivity() {
         val nativeHome = layoutInflater.inflate(R.layout.view_native_ad_slot, binding.homeContent, false) as android.view.ViewGroup
         val app = application as CleanApplication
         val trackedActions = object : HomeUiActions by homeActions {
+            override fun onSettings() {
+                homeStartup.leave()
+                homeActions.onSettings()
+            }
             override fun onMalwareScan(homeBadgeVisible: Boolean) {
+                homeStartup.leave()
                 if (previewSelection == null) FeatureTelemetry.entry(app, "malware", homeBadgeVisible)
                 homeActions.onMalwareScan()
             }
             override fun onSmartClean(homeBadgeVisible: Boolean) {
+                homeStartup.leave()
                 if (previewSelection == null) {
                     BusinessTelemetry.emit(MetricEvent.CLEAN_NOW_CLICK, mapOf("state" to if (app.homeCleaning.state.value.dirty) "dirty" else "cleaned"))
                     FeatureTelemetry.entry(app, "junk", homeBadgeVisible)
@@ -280,6 +296,7 @@ class MainActivity : AppCompatActivity() {
                 homeActions.onSmartClean()
             }
             override fun onToolSelected(tool: HomeTool, homeBadgeVisible: Boolean) {
+                homeStartup.leave()
                 val entry = when (tool) {
                     HomeTool.Network -> "traffic"; HomeTool.Notifications -> "notify"; HomeTool.Apps -> "apps"
                     HomeTool.Compress -> "photo"; HomeTool.LargeFiles -> "large"; HomeTool.UnusedFiles -> "unused"; HomeTool.Screenshots -> "screenshots"; HomeTool.Videos -> "video"; HomeTool.Similar -> "duplicate"; HomeTool.Battery -> "battery"; HomeTool.SpeedTest -> "speedtest"
@@ -329,8 +346,8 @@ class MainActivity : AppCompatActivity() {
             intent.removeExtra(NotificationCleanerActivity.EXTRA_REENTER)
             notificationEntry.beginEntry()
         }
-        observeEntryState(notificationEntry.state, notificationCoordinator::render)
-        observeEntryState(trafficEntry.state, trafficEntryCoordinator::render)
+        observeEntryState(notificationEntry.state) { homeStartup.observe(it.phase); notificationCoordinator.render(it) }
+        observeEntryState(trafficEntry.state) { homeStartup.observe(it.status); trafficEntryCoordinator.render(it) }
         rating = RatingPromptCoordinator(this, binding.root, ratingModel, ready = {
             val push = pushPermissionModel.state.value
             push.completed && push.ratingAllowed && !push.requesting && !push.guideVisible && !permissions.pending && previewSelection == null &&
@@ -374,6 +391,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (redirectedToStartup) return
+        homeStartup.foregrounded()
         (application as CleanApplication).homeCleaning.check()
         // 每次回到首页按设备本地日期判断是否跨过 0 点；前台跨天无需重启也会恢复全部角标。
         homeViewModel.refreshBadges()
@@ -430,11 +448,17 @@ class MainActivity : AppCompatActivity() {
         if (redirectedToStartup) return
         if (permissions.onReturnIntent(intent)) return
         if (StartupNavigation.needsStartup(intent)) {
+            homeStartup.leave()
             homeActions.cancelPending()
             startActivity(StartupNavigation.startupIntent(this, StartupNavigation.read(intent)))
             return
         }
         setIntent(intent)
+        homeStartup.accept(intent)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            homeStartup.foregrounded()
+            if (hasWindowFocus()) homeStartup.reached()
+        }
         if (intent.getBooleanExtra(StartupNavigation.PERMISSION_COMPLETED, false))
             pushPermissionModel.completeFromPreviousHost()
         if (homeExitAds.accept(intent)) {
@@ -467,6 +491,7 @@ class MainActivity : AppCompatActivity() {
         val scene = io.docview.push.scene.SceneLandingData.read(intent)
         io.docview.push.scene.SceneLandingData.clear(intent)
         val destination = NotificationNavigation.consume(intent) ?: return
+        homeStartup.requested(destination)
         when (destination) {
             NotificationDestination.HOME -> homeActions.cancelPending()
             NotificationDestination.CLEAN -> homeActions.onSmartClean(scene)
@@ -482,6 +507,11 @@ class MainActivity : AppCompatActivity() {
             NotificationDestination.MALWARE -> homeActions.onMalwareScan()
             NotificationDestination.BATTERY -> homeActions.onToolSelected(HomeTool.Battery, scene)
         }
+    }
+
+    private fun decorateStartupFeature(destination: NotificationDestination, intent: Intent) {
+        sceneHints.transfer(destination, intent)
+        homeStartup.forward(destination, intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

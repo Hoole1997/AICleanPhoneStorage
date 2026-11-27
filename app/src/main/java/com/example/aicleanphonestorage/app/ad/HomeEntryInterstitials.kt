@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 internal class HomeEntryInterstitials(
     private val activity: AppCompatActivity,
     private val actions: InterstitialActions = InterstitialActions(activity),
+    private val startupIdFor: (String) -> String? = { null },
 ) {
     private data class Entry(val position: String, val takePayload: () -> Long?)
 
@@ -30,7 +31,7 @@ internal class HomeEntryInterstitials(
         if (!canDispatch()) return@Runnable
         pending = null
         val payload = entry.takePayload() ?: return@Runnable
-        actions.run(entry.position, entry.position, payload)
+        actions.run(entry.position, entry.position, payload, startupId = startupIdFor(entry.position))
     }
 
     private val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { focused ->

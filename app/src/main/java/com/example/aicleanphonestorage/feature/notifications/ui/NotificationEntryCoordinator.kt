@@ -21,12 +21,13 @@ internal class NotificationEntryCoordinator(
     private val ads: HomeEntryInterstitials,
     // 功能页真正打开后回调（首页据此隐藏当日入口角标）；授权拒绝、取消或失败均不回调。
     private val onOpened: () -> Unit = {},
+    private val decorateIntent: (Intent) -> Unit = {},
 ) {
     init {
         // 广告状态只携带 transfer 令牌，重建后仍由当前页面续接；失败也继续业务。
         ads.register(InterstitialPlacements.NOTIFICATIONS_SCAN) { token ->
             activity.startActivity(Intent(activity, NotificationCleanerActivity::class.java)
-                .putExtra(NotificationCleanerActivity.EXTRA_CATALOG, token))
+                .putExtra(NotificationCleanerActivity.EXTRA_CATALOG, token).apply(decorateIntent))
             onOpened()
         }
         permissions.register(ROUTE, before = { viewModel.awaitAccess() }) { result ->

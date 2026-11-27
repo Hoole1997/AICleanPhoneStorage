@@ -10,6 +10,8 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.example.aicleanphonestorage.core.lifecycle.ForegroundTransitionGuard
 import com.example.aicleanphonestorage.feature.startup.StartupActivity
 import com.example.aicleanphonestorage.feature.startup.StartupNavigation
+import com.example.aicleanphonestorage.feature.startup.StartupHotReturn
+import com.remax.ads.AdFormat
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -24,9 +26,11 @@ import kotlinx.coroutines.yield
 internal class HotStartAdCoordinator(
     private val application: Application,
     private val process: Lifecycle = ProcessLifecycleOwner.get().lifecycle,
-    private val eligible: suspend () -> Boolean = { HotStartAdEligibility.allowed() },
+    private val eligible: (suspend () -> Boolean)? = null,
     private val blocked: () -> Boolean = { ForegroundTransitionGuard.blocked },
-    private val open: (Activity) -> Unit = { it.startActivity(StartupNavigation.hotIntent(it)) },
+    private val open: (Activity) -> Unit = {
+        it.startActivity(StartupNavigation.hotIntent(it, StartupHotReturn.watch(it)))
+    },
 ) : Application.ActivityLifecycleCallbacks, DefaultLifecycleObserver, AutoCloseable {
     private val state = HotStartState()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -75,11 +79,17 @@ internal class HotStartAdCoordinator(
         val attempt = cycle
         check?.cancel()
         check = scope.launch {
+            var entry: AdEntryAttempt? = null
             try {
                 // API 28 及以前回调可能在 super.onResume 内分发，先让宿主完成生命周期恢复。
                 yield()
+                val opportunity = AdEntryAttempt("splash", AdFormat.OPEN, "hot")
+                entry = opportunity
                 HotStartAdLog.event("entry_check_begin cycle=$attempt activity=$name")
-                if (!eligible()) {
+                val eligibilitySkip = if (eligible == null) HotStartAdEligibility.rejection()
+                else if (!eligible.invoke()) AdEntrySkip.HOT_START_NOT_READY else null
+                if (eligibilitySkip != null) {
+                    opportunity.skip(eligibilitySkip)
                     HotStartAdLog.event("entry_skipped cycle=$attempt reason=eligibility_rejected see=eligibility_decision")
                     return@launch
                 }
@@ -94,17 +104,22 @@ internal class HotStartAdCoordinator(
                     else -> null
                 }
                 if (reason != null) {
+                    opportunity.skip(if (reason == "external_ui_in_progress")
+                        AdEntrySkip.TRANSITION_GUARDED else AdEntrySkip.WINDOW_UNAVAILABLE)
                     HotStartAdLog.event("entry_skipped cycle=$attempt activity=$name reason=$reason lifecycle=$lifecycle externalFlow=${ForegroundTransitionGuard.description()}")
                     return@launch
                 }
                 // 无 NEW_TASK/CLEAR_TOP：结束后系统恢复原页面及状态。
+                // 预检成功交给启动页统计，避免同一热启动在两个入口重复记数。
                 HotStartAdLog.event("startup_open_requested cycle=$attempt activity=$name slot=splash")
                 open(requireNotNull(target))
                 HotStartAdLog.event("startup_open_dispatched cycle=$attempt activity=$name")
             } catch (cancelled: CancellationException) {
+                entry?.skip(AdEntrySkip.HOST_PAUSED)
                 HotStartAdLog.event("entry_check_cancelled cycle=$attempt activity=$name reason=lifecycle_changed_or_coordinator_closed")
                 throw cancelled
             } catch (error: RuntimeException) {
+                entry?.skip(AdEntrySkip.HOST_ERROR)
                 HotStartAdLog.failure("entry_failed cycle=$attempt activity=$name", error)
             }
         }

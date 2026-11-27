@@ -63,10 +63,7 @@ private var fullscreenInProgress = false
 internal fun publishFullscreenClose(event: String, attributes: Map<String, Any>) {
     if (event != Event.CLOSE.wire || attributes["ad_format"] == AdFormat.NATIVE.wire) return
     val sessionId = attributes["session_id"] as? String ?: return
-    // 不要删除：已发布的 ReMax ads-core AAR 会发 ad_close，但 R8 移除了对 ShowListener.onClose
-    // （以及 onClick）的调用，与适配器无关。已在 alpha01 字节码中确认；alpha02 的混淆规则对
-    // ShowListener 仍是 allowoptimization。SDK 改为 -keep interface 并验证 onClose 会回调后才能删。
-    // 等 SDK 处理完当前关闭消息。正常回调若先完成，事件不会重复续接。
+    // alpha03 已恢复宿主回调。保留旧版本的事件兜底，等 SDK 处理完当前消息后再尝试续接。
     fullscreenCloseHandler.post { fullscreenCloses.tryEmit(sessionId) }
 }
 
@@ -89,12 +86,14 @@ internal suspend fun AdSlot.awaitFullscreen(
     activity: Activity,
     request: FullscreenAdRequest,
     position: String,
+    attempt: AdEntryAttempt? = null,
 ): Boolean = coroutineScope {
-    if (fullscreenInProgress || !request.beginSubmission()) return@coroutineScope false
+    if (fullscreenInProgress) return@coroutineScope attempt?.skip(AdEntrySkip.FULLSCREEN_BUSY) ?: false
+    if (!request.beginSubmission()) return@coroutineScope attempt?.skip(AdEntrySkip.SUBMISSION_BLOCKED) ?: false
     fullscreenInProgress = true
-    val terminal = CompletableDeferred<Boolean>()
-    fun complete(shown: Boolean, reason: String) {
-        if (terminal.complete(shown)) Log.d("CleanAds", "Fullscreen terminal: slot=$position reason=$reason")
+    val terminal = CompletableDeferred<AdHostRelease>()
+    fun complete(path: AdHostRelease, reason: String) {
+        if (terminal.complete(path)) Log.d("CleanAds", "Fullscreen terminal: slot=$position reason=$reason")
     }
     try {
         // show() 可能同步触发回调或重入 onPause。只有 Submitted 才终止提交前的等待期限。
@@ -104,31 +103,35 @@ internal suspend fun AdSlot.awaitFullscreen(
                 override fun onImpression(value: Money) {
                     Log.d("CleanAds", "Fullscreen impression: slot=$position")
                 }
-                override fun onClose() = complete(true, "closed")
-                override fun onError(reason: String) = complete(false, reason)
+                override fun onClose() = complete(AdHostRelease.LISTENER, "closed")
+                override fun onError(reason: String) = complete(AdHostRelease.SDK_ERROR_CALLBACK, reason)
             }).also { accepted = it is ShowResult.Submitted }
         } finally {
             request.finishSubmission(accepted)
         }
+        attempt?.handOff(result, awaitRelease = true)
 
         when (result) {
             is ShowResult.Submitted -> {
                 Log.d("CleanAds", "Fullscreen submitted: slot=$position")
-                result.awaitCompletion(terminal) {
+                val path = result.awaitCompletion(terminal) {
                     Log.d("CleanAds", "Fullscreen terminal: slot=$position reason=sdk_ad_close")
-                    true
+                    AdHostRelease.SDK_CLOSE_EVENT
                 }
+                attempt?.releaseHostWait(path)
+                path != AdHostRelease.SDK_ERROR_CALLBACK
             }
             is ShowResult.Rejected -> {
-                complete(false, result.reason)
+                complete(AdHostRelease.SDK_ERROR_CALLBACK, result.reason)
                 false
             }
             ShowResult.NoInventory -> {
-                complete(false, "no_inventory")
+                complete(AdHostRelease.SDK_ERROR_CALLBACK, "no_inventory")
                 false
             }
         }
     } finally {
+        attempt?.releaseHostWait(AdHostRelease.HOST_CANCELLED)
         terminal.cancel()
         fullscreenInProgress = false
     }

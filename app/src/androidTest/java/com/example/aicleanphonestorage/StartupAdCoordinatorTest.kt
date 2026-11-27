@@ -10,10 +10,16 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.aicleanphonestorage.app.ad.AdEntryAttempt
 import com.example.aicleanphonestorage.app.ad.FullscreenAdRequest
 import com.example.aicleanphonestorage.app.ad.awaitFullscreen
 import com.example.aicleanphonestorage.app.ad.awaitInventory
 import com.example.aicleanphonestorage.app.ad.publishFullscreenClose
+import com.example.aicleanphonestorage.core.analytics.BusinessTelemetry
+import com.example.aicleanphonestorage.core.analytics.EventSink
+import com.example.aicleanphonestorage.core.analytics.MetricEvent
+import com.example.aicleanphonestorage.core.analytics.StartupJourney
+import com.example.aicleanphonestorage.core.analytics.observeStartupDeparture
 import com.example.aicleanphonestorage.databinding.ScreenStartupBinding
 import com.example.aicleanphonestorage.feature.settings.AboutActivity
 import com.example.aicleanphonestorage.feature.startup.*
@@ -301,6 +307,12 @@ class StartupAdCoordinatorTest {
             lateinit var adCallbacks: AdCallbacks
             var completions = 0
             var sdkCloseEvents = 0
+            val hostEvents = mutableListOf<Pair<String, Map<String, Any>>>()
+            val journeyEvents = mutableListOf<Pair<MetricEvent, Map<String, Any>>>()
+            val sink = EventSink { event, fields -> journeyEvents += event to fields }
+            val process = object : LifecycleOwner {
+                override val lifecycle = LifecycleRegistry(this)
+            }
             scenario.onActivity { activity ->
                 val adapter = object : AdAdapter {
                     override val platform = Platform.PANGLE
@@ -309,6 +321,7 @@ class StartupAdCoordinatorTest {
                     override suspend fun load(context: Context, spec: LoadSpec) = object : ReadyAd {
                         override fun present(target: Presentation, callbacks: AdCallbacks) {
                             adCallbacks = callbacks
+                            callbacks.impression()
                             callbacks.paid(Money(0.0, "USD"))
                         }
 
@@ -324,16 +337,21 @@ class StartupAdCoordinatorTest {
                     },
                     adapters = listOf(adapter),
                 )
-                host = bind(activity, cancel = { requestJob.cancel() }, onRequestGate = { gate = it }) { position, finish ->
+                host = bind(activity, cancel = { requestJob.cancel() }, onRequestGate = { gate = it }, telemetry = sink) { position, finish ->
                     val activeGate = checkNotNull(gate)
                     requestJob = activity.lifecycleScope.launch {
                         val slot = sdk.appOpen(position)
-                        val shown = slot.awaitInventory() && slot.awaitFullscreen(activity, activeGate, position)
+                        val entry = AdEntryAttempt(position, AdFormat.OPEN, startupId = host.model.journey.activeId,
+                            emit = { name, attributes -> hostEvents += name to attributes })
+                        val shown = slot.awaitInventory() && slot.awaitFullscreen(activity, activeGate, position, entry)
                         completions++
                         finish(shown)
                     }
                 }
                 host.model.accept(StartupEntry(NotificationDestination.NETWORK))
+                process.lifecycle.currentState = Lifecycle.State.STARTED
+                activity.observeStartupDeparture(host.model.journey,
+                    adSubmitted = { host.model.adSubmitted }, process = process.lifecycle)
             }
             waitUntil {
                 var submitted = false
@@ -343,12 +361,26 @@ class StartupAdCoordinatorTest {
                 }
                 submitted
             }
+            // 广告 Activity 盖住宿主时流程仍在前台，只有进程 ON_STOP 才是退出信号。
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.onActivity {
+                assertTrue(journeyEvents.none { it.first == MetricEvent.STARTUP_EXIT })
+                process.lifecycle.currentState = Lifecycle.State.CREATED
+                val exit = journeyEvents.single { it.first == MetricEvent.STARTUP_EXIT }.second
+                assertEquals("fullscreen_ad_background", exit["exit_reason"])
+                assertEquals("splash_ad_submitted", exit["last_stage"])
+                assertEquals(true, exit["ad_submitted"])
+                process.lifecycle.currentState = Lifecycle.State.STARTED
+            }
+            scenario.moveToState(Lifecycle.State.RESUMED)
             scenario.onActivity {
                 publishFullscreenClose(Event.CLOSE.wire, mapOf("session_id" to "another-session"))
                 publishFullscreenClose(Event.CLOSE.wire, mapOf("session_id" to session, "ad_format" to AdFormat.NATIVE.wire))
             }
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             scenario.onActivity {
+                assertEquals("ad_entry_result", hostEvents.single().first)
+                assertEquals(session, hostEvents.single().second["session_id"])
                 assertEquals(0, completions)
                 assertFalse(host.model.state.value.adCompleted)
                 // SDK 事件与关闭回调都可能到达，仍只续接一次。
@@ -362,8 +394,19 @@ class StartupAdCoordinatorTest {
             }
             scenario.onActivity {
                 assertEquals(1, completions)
+                assertEquals(listOf("ad_entry_result", "ad_host_wait_end"), hostEvents.map { it.first })
+                assertEquals(session, hostEvents.last().second["session_id"])
+                assertEquals("listener", hostEvents.last().second["release_path"])
                 assertEquals(NotificationDestination.NETWORK, host.model.consume()?.destination)
                 assertNull(host.model.consume())
+                val home = StartupJourney(SavedStateHandle(), sink = sink)
+                home.adopt(host.model.journey.route("home"))
+                home.land("home", terminal = true)
+                val outcomeEvents = journeyEvents.filter { it.first != MetricEvent.STARTUP_STEP }
+                assertEquals(listOf(MetricEvent.STARTUP_EXIT, MetricEvent.STARTUP_ROUTE, MetricEvent.STARTUP_LANDING),
+                    outcomeEvents.map { it.first })
+                assertEquals(setOf(hostEvents.single { it.first == "ad_entry_result" }.second["startup_id"]),
+                    outcomeEvents.map { it.second["startup_id"] }.toSet())
             }
         }
     }
@@ -382,6 +425,7 @@ class StartupAdCoordinatorTest {
         adWaitMillis: Long = 10_000L,
         cancel: () -> Unit = {},
         onRequestGate: (FullscreenAdRequest) -> Unit = {},
+        telemetry: EventSink = BusinessTelemetry,
         request: (String, (Boolean) -> Unit) -> Unit,
     ): Host {
         val model =
@@ -389,7 +433,7 @@ class StartupAdCoordinatorTest {
                 activity,
                 viewModelFactory {
                     initializer {
-                        StartupViewModel(SavedStateHandle(), adWaitMillis = adWaitMillis) {}
+                        StartupViewModel(SavedStateHandle(), adWaitMillis = adWaitMillis, startupTelemetry = telemetry) {}
                             .also {
                                 if (permissionsComplete) it.permissionFinished()
                                 if (prepareAds) it.startAdPreparation()

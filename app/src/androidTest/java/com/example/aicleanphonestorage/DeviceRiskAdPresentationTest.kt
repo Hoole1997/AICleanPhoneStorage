@@ -12,6 +12,7 @@ import com.remax.ads.AdConfig
 import com.remax.ads.AdFormat
 import com.remax.ads.AdSlot
 import com.remax.ads.Credentials
+import com.remax.ads.Event
 import com.remax.ads.LoadListener
 import com.remax.ads.LoadSpec
 import com.remax.ads.Money
@@ -43,6 +44,7 @@ class DeviceRiskAdPresentationTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         lateinit var sdk: ReMax
         lateinit var slot: AdSlot
+        val events = mutableListOf<Pair<String, Map<String, Any>>>()
 
         try {
             ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
@@ -53,7 +55,7 @@ class DeviceRiskAdPresentationTest {
                             Placement(blocked.platform, AdFormat.OPEN) to "risk_fixture_blocked",
                             Placement(allowed.platform, AdFormat.OPEN) to "risk_fixture_allowed",
                         )),
-                        { _, _ -> },
+                        { name, fields -> events += name to fields },
                         adapters = listOf(blocked, allowed),
                     )
                     slot = sdk.appOpen("risk_fixture_splash")
@@ -69,7 +71,13 @@ class DeviceRiskAdPresentationTest {
                     assertEquals(listOf(0, 1), listOf(blocked.presentations, allowed.presentations))
                     sdk.blockPlatforms(Platform.entries.toSet())
                     assertFalse(slot.isReady())
+                    val beforeBlockedShow = events.size
                     assertFalse(slot.show(activity) is ShowResult.Submitted)
+                    assertSdkFailure(events.drop(beforeBlockedShow), "platform_blocked")
+
+                    val beforeEmptyShow = events.size
+                    assertEquals(ShowResult.NoInventory, sdk.interstitial("empty_fixture").show(activity))
+                    assertSdkFailure(events.drop(beforeEmptyShow), "no_inventory")
 
                     sdk.blockPlatforms(setOf(allowed.platform))
                     slot.load()
@@ -87,6 +95,13 @@ class DeviceRiskAdPresentationTest {
             blocked.completeLoad()
             allowed.completeLoad()
         }
+    }
+
+    private fun assertSdkFailure(events: List<Pair<String, Map<String, Any>>>, reason: String) {
+        assertEquals(listOf(Event.POSITION.wire, Event.SHOW_FAIL.wire), events.map { it.first })
+        val session = events.first().second.getValue("session_id")
+        assertEquals(session, events.last().second["session_id"])
+        assertEquals(reason, events.last().second["reason"])
     }
 
     private class LoadProbe : LoadListener {

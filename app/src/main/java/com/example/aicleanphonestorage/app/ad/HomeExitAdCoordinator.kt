@@ -11,6 +11,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import com.remax.ads.AdFormat
 import kotlinx.coroutines.launch
 import com.example.aicleanphonestorage.core.lifecycle.ForegroundTransitionGuard
 
@@ -23,10 +24,12 @@ internal class HomeExitAdCoordinator(
     private val state = ViewModelProvider(activity)[HomeExitAdState::class.java]
     private var scheduled = false
     private var preDraw: OneShotPreDrawListener? = null
+    private var queuedEntry = state.pending?.let { AdEntryAttempt(it.placement, AdFormat.INTERSTITIAL) }
     private val show = Runnable {
         scheduled = false
         if (canShow()) {
             state.consume()?.let { request ->
+                queuedEntry = null
                 Log.i("CleanAds", "Home exit interstitial: source=${request.placement}")
                 ads.run(EXIT, request.placement)
             }
@@ -40,13 +43,22 @@ internal class HomeExitAdCoordinator(
         activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onResume(owner: LifecycleOwner) = schedule()
             override fun onPause(owner: LifecycleOwner) = cancelFrame()
-            override fun onDestroy(owner: LifecycleOwner) = cancelFrame()
+            override fun onDestroy(owner: LifecycleOwner) {
+                cancelFrame()
+                // 配置重建由 ViewModel 交接；真正结束首页时才放弃待展示机会。
+                if (activity.isFinishing) queuedEntry?.skip(AdEntrySkip.HOST_DESTROYED)
+            }
         })
     }
 
     fun accept(intent: Intent): Boolean {
         val request = HomeExitAdContract.take(intent) ?: return false
+        val previous = state.pending
         state.accept(request)
+        if (state.pending?.token == request.token && previous?.token != request.token) {
+            queuedEntry?.skip(AdEntrySkip.REPLACED)
+            queuedEntry = AdEntryAttempt(request.placement, AdFormat.INTERSTITIAL)
+        }
         schedule()
         return true
     }

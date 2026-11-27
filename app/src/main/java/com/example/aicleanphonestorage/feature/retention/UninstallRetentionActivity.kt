@@ -17,6 +17,10 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.aicleanphonestorage.app.CleanApplication
 import com.example.aicleanphonestorage.app.ad.InterstitialActions
 import com.example.aicleanphonestorage.app.ad.InterstitialPlacements
+import com.example.aicleanphonestorage.core.analytics.StartupTrace
+import com.example.aicleanphonestorage.core.analytics.observeStartupDeparture
+import com.example.aicleanphonestorage.core.analytics.startupLandingJourney
+import com.example.aicleanphonestorage.core.analytics.whenStartupLandingVisible
 import com.example.aicleanphonestorage.databinding.ScreenUninstallRetentionBinding
 import com.example.aicleanphonestorage.feature.startup.StartupEntry
 import com.example.aicleanphonestorage.feature.startup.StartupNavigation
@@ -37,9 +41,14 @@ class UninstallRetentionActivity : AppCompatActivity() {
     private var allowed = false
     private var pendingHome = false
     private var leaving = false
+    private val journey by lazy { startupLandingJourney() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        journey.adopt(StartupTrace.read(intent))
+        journey.step("retention_eligibility_check")
+        observeStartupDeparture(journey)
+        whenStartupLandingVisible { reportVisiblePage() }
         enableEdgeToEdge(SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
             SystemBarStyle.light(Color.TRANSPARENT, Color.BLACK))
         binding = ScreenUninstallRetentionBinding.inflate(layoutInflater)
@@ -50,7 +59,10 @@ class UninstallRetentionActivity : AppCompatActivity() {
             render()
         }
         ads = InterstitialActions(this)
-        ads.register(InterstitialPlacements.UNINSTALL_ANYWAY) { model.adFinished() }
+        ads.register(InterstitialPlacements.UNINSTALL_ANYWAY) {
+            journey.step("retention_interstitial_released")
+            model.adFinished()
+        }
         renderer.cards.forEachIndexed { i, card -> card.root.setOnClickListener {
             if (canAct()) {
                 val feature = RetentionFeature.entries[i]
@@ -61,10 +73,17 @@ class UninstallRetentionActivity : AppCompatActivity() {
         binding.offer.offerKeep.setOnClickListener { keep() }
         binding.reason.reasonKeep.setOnClickListener { keep() }
         binding.offer.uninstallAnyway.setOnClickListener {
-            if (canAct() && model.beginAnyway()) ads.run(InterstitialPlacements.UNINSTALL_ANYWAY, InterstitialPlacements.UNINSTALL_ANYWAY)
+            if (canAct() && model.beginAnyway()) {
+                journey.step("retention_interstitial_requested")
+                ads.run(InterstitialPlacements.UNINSTALL_ANYWAY, InterstitialPlacements.UNINSTALL_ANYWAY,
+                    startupId = journey.activeId)
+            }
         }
         binding.reason.uninstall.setOnClickListener {
-            if (canAct()) { model.uninstall(); systemSettings.launch() }
+            if (canAct()) {
+                model.uninstall()
+                if (systemSettings.launch()) journey.route("system_app_settings")
+            }
         }
         binding.reason.back.setOnClickListener { back() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -107,7 +126,15 @@ class UninstallRetentionActivity : AppCompatActivity() {
     private fun render() {
         if (!this::systemSettings.isInitialized) return
         renderer.render(model.state.value, allowed, systemSettings.busy)
-        if (allowed && !pendingHome && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) model.shown()
+        if (allowed && !pendingHome && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            model.shown()
+            reportVisiblePage()
+        }
+    }
+
+    private fun reportVisiblePage() {
+        if (!allowed || pendingHome || !hasWindowFocus()) return
+        journey.land(if (model.state.value.page == RetentionPage.OFFER) "retention_offer" else "retention_reason")
     }
 
     private fun canAct() = allowed && !pendingHome && !leaving && !ads.busy && !systemSettings.busy && !model.state.value.busy
@@ -116,7 +143,10 @@ class UninstallRetentionActivity : AppCompatActivity() {
     private fun back() {
         if (ads.busy || systemSettings.busy || model.state.value.busy) return
         androidx.core.view.WindowCompat.getInsetsController(window, binding.root).hide(WindowInsetsCompat.Type.ime())
-        if (!model.back()) finish()
+        if (!model.back()) {
+            journey.exit("retention_back", terminal = true)
+            finish()
+        }
     }
 
     private fun continueHome() {
@@ -127,7 +157,9 @@ class UninstallRetentionActivity : AppCompatActivity() {
         if (leaving || isFinishing) return
         leaving = true
         // 复用首页各功能入口，继续走原有声明/权限/广告规则；不伪造通知点击或直接启动扫描。
-        StartupNavigation.openHome(this, StartupEntry(destination), android.animation.ValueAnimator.areAnimatorsEnabled())
+        if (pendingHome) journey.step("retention_ineligible")
+        StartupNavigation.openHome(this, StartupEntry(destination), android.animation.ValueAnimator.areAnimatorsEnabled(),
+            trace = journey.route("home", destination))
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
