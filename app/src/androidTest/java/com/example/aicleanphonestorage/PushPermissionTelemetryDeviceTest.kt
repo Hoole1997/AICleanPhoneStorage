@@ -21,9 +21,13 @@ class PushPermissionTelemetryDeviceTest {
         var granted = false
         var settings = false
         var grantAtApi = false
+        var grantChecks = 0
         var nativeCalls = 0
         lateinit var callback: (PushPermissionOutcome) -> Unit
-        override fun isGranted() = granted
+        override fun isGranted(): Boolean {
+            grantChecks++
+            return granted
+        }
         override fun needsSettings(origin: PushPermissionRequest) = settings
         override fun request(origin: PushPermissionRequest, onStarted: () -> Unit, result: (PushPermissionOutcome) -> Unit) {
             if (grantAtApi) { granted = true; result(PushPermissionOutcome.ALREADY_ALLOWED); return }
@@ -79,6 +83,51 @@ class PushPermissionTelemetryDeviceTest {
                     assertEquals(outcome.wire, events.last().second["Result"])
                     assertTrue(events.all { it.second["Notific_Allow_Position"] == position.wire })
                 }
+            }
+        }
+    }
+
+    @Test fun restoredSplashRequestWaitsForStartupDispatch() {
+        ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val saved = SavedStateHandle()
+                PushPermissionViewModel(saved).onForeground(granted = false, allowGuide = false)
+                val restored = PushPermissionViewModel(saved)
+                assertTrue(restored.hasStarted)
+                assertEquals(PushPermissionRequest.AUTOMATIC, restored.state.value.request)
+
+                val permissions = Permissions()
+                val events = mutableListOf<MetricEvent>()
+                var startupDispatched = false
+                val coordinator = PushPermissionCoordinator(
+                    activity = activity,
+                    runtime = (activity.application as CleanApplication).notificationRuntime,
+                    model = restored,
+                    position = PushPermissionPosition.SPLASH,
+                    otherPermissionPending = { false },
+                    openSettings = {},
+                    requester = permissions,
+                    allowGuide = false,
+                    events = EventSink { event, _ -> events += event },
+                    canRun = { startupDispatched },
+                )
+
+                repeat(2) { coordinator.onResume(); coordinator.drain() }
+                assertEquals(PushPermissionRequest.AUTOMATIC, restored.state.value.request)
+                assertEquals(0, permissions.grantChecks)
+                assertEquals(0, permissions.nativeCalls)
+                assertTrue(events.isEmpty())
+
+                startupDispatched = true
+                repeat(2) { coordinator.onResume(); coordinator.drain() }
+                assertEquals(1, permissions.nativeCalls)
+                assertEquals(listOf(MetricEvent.NOTIFICATION_ALLOW_START), events)
+
+                permissions.finish(PushPermissionOutcome.DENIED)
+                coordinator.onResume()
+                coordinator.drain()
+                assertEquals(1, permissions.nativeCalls)
+                assertEquals(listOf(MetricEvent.NOTIFICATION_ALLOW_START, MetricEvent.NOTIFICATION_ALLOW_RESULT), events)
             }
         }
     }

@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import urllib.error
 import urllib.request
 
@@ -44,10 +45,22 @@ def check_packages():
     if not user or not token:
         raise RuntimeError("缺少 GitHub Packages 凭据，请运行 github_aab.py configure-packages。")
     auth = base64.b64encode(f"{user}:{token}".encode()).decode()
-    # Bill 从仓库内的 AAR 加载；只检查仍通过 GitHub Packages 获取的 SDK。
-    for module, version in (("core", "1.0.15"), ("ad-risk", "1.0.8")):
-        url = f"https://maven.pkg.github.com/toukaRemax/remax_sdk/com/github/toukaremax/{module}/{version}/{module}-{version}.pom"
-        request = urllib.request.Request(url, headers={"Authorization": f"Basic {auth}"})
+    # 两个私有仓库均须可访问。新版 SDK 坐标和版本以 Gradle 版本目录为准。
+    with (ROOT / "gradle/libs.versions.toml").open("rb") as versions_file:
+        catalog = tomllib.load(versions_file)
+    legacy = "toukaRemax/remax_sdk/com/github/toukaremax"
+    next_gen = "RemaxStudio/Remax-Next-Gen-SDK/com/remax"
+    next_gen_modules = [
+        entry["module"].split(":")[1] for entry in catalog["libraries"].values()
+        if entry.get("module", "").startswith("com.remax:")
+    ]
+    dependencies = [(legacy, "core", "1.0.15")]
+    dependencies += [(next_gen, module, catalog["versions"]["remax"])
+                     for module in [*next_gen_modules, "google-common"]]
+    for repository, module, version in dependencies:
+        url = f"https://maven.pkg.github.com/{repository}/{module}/{version}/{module}-{version}.pom"
+        request = urllib.request.Request(url)
+        request.add_unredirected_header("Authorization", f"Basic {auth}")
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 if response.status != 200:

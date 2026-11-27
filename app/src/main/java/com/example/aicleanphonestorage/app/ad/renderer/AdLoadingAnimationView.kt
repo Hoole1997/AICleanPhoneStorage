@@ -11,7 +11,7 @@ import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.airbnb.lottie.LottieAnimationView
 import com.example.aicleanphonestorage.core.ui.motion.MotionPreferences
 
-/** Lottie 只在弹框可见且宿主恢复时播放；不让 SDK 的全局 renderer 持有 Activity 或动画 View。 */
+/** Lottie 只在弹框可见且宿主恢复时播放；弹框脱离时释放动画。 */
 class AdLoadingAnimationView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -38,7 +38,7 @@ class AdLoadingAnimationView @JvmOverloads constructor(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         released = false
-        // XPopup 的独立窗口未必设置 ViewTreeLifecycleOwner，回退到 Context 中的 Activity。
+        // 独立窗口未必设置 ViewTreeLifecycleOwner，回退到 Context 中的 Activity。
         ownerLifecycle = (findViewTreeLifecycleOwner() ?: contextLifecycleOwner())?.lifecycle
         ownerLifecycle?.addObserver(observer)
         updateActivity()

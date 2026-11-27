@@ -21,6 +21,7 @@ exif = "1.4.2"
 
 firebaseBom = "34.18.0"
 googleServices = "4.5.0"
+remax = "1.0.0-alpha01"
 
 xxpermissions = "28.3"
 deviceCompat = "2.6"
@@ -58,6 +59,14 @@ androidx-exifinterface = { module = "androidx.exifinterface:exifinterface", vers
 firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebaseBom" }
 firebase-config = { module = "com.google.firebase:firebase-config" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
+remax-ads-core = { module = "com.remax:ads-core", version.ref = "remax" }
+remax-config-remote = { module = "com.remax:config-remote", version.ref = "remax" }
+remax-ump = { module = "com.remax:remax-ump", version.ref = "remax" }
+remax-adapter-admob = { module = "com.remax:adapter-admob", version.ref = "remax" }
+remax-adapter-gam = { module = "com.remax:adapter-gam", version.ref = "remax" }
+remax-adapter-pangle = { module = "com.remax:adapter-pangle", version.ref = "remax" }
+remax-adapter-topon = { module = "com.remax:adapter-topon", version.ref = "remax" }
+remax-adapter-max = { module = "com.remax:adapter-max", version.ref = "remax" }
 androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "lifecycle" }
 
 xxpermissions = { module = "com.github.getActivity:XXPermissions", version.ref = "xxpermissions" }

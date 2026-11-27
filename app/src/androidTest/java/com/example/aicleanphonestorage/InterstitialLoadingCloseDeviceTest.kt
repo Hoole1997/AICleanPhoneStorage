@@ -8,10 +8,12 @@ import androidx.core.view.isVisible
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.android.common.bill.ui.dialog.ADLoadingDialog
+import com.example.aicleanphonestorage.app.ad.FullscreenAdRequest
+import com.example.aicleanphonestorage.app.ad.InterstitialLoadingDialog
 import com.example.aicleanphonestorage.app.ad.InterstitialActions
 import com.example.aicleanphonestorage.app.ad.InterstitialPlacements
 import com.example.aicleanphonestorage.app.ad.launchInterstitialRequest
@@ -30,7 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
-/** 真机使用实际 SDK 加载弹框、生产续接器/ViewModel/renderer；测速和广告响应仅为测试夹具。 */
+/** 真机使用实际插屏加载弹框、生产续接器/ViewModel/renderer；测速和广告响应仅为测试夹具。 */
 @RunWith(AndroidJUnit4::class)
 class InterstitialLoadingCloseDeviceTest {
     @get:org.junit.Rule val noHotStartAds = com.example.aicleanphonestorage.testing.NoHotStartAdsRule()
@@ -59,8 +61,8 @@ class InterstitialLoadingCloseDeviceTest {
                 renderer.render(model.state.value)
                 binding.speedAgain.setOnClickListener { nextClicks++; model.testAgain() }
                 ads = InterstitialActions(activity) { position, callback ->
-                    requestJob = activity.launchInterstitialRequest(position, { calls++; callback(it) }) {
-                        ADLoadingDialog.show(activity)
+                    requestJob = activity.launchInterstitialRequest(position, { calls++; callback(it) }) { loading ->
+                        loading.show()
                         val success = response.await()
                         wouldShowAd++
                         success
@@ -71,7 +73,7 @@ class InterstitialLoadingCloseDeviceTest {
                 assertTrue(ads.busy)
             }
             lateinit var close: View
-            onView(withId(R.id.ad_loading_close)).check { view, error ->
+            onView(withId(R.id.ad_loading_close)).inRoot(isDialog()).check { view, error ->
                 if (error != null) throw error
                 close = view
             }.perform(click())
@@ -106,25 +108,38 @@ class InterstitialLoadingCloseDeviceTest {
         }
     }
 
-    @Test fun sdkHidingLoadingForPresentationDoesNotReleaseBusinessEarly() {
+    @Test fun hidingLoadingForPresentationDoesNotReleaseBusinessEarly() {
         ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
             val response = CompletableDeferred<Boolean>()
             var calls = 0
+            var result: Boolean? = null
             lateinit var job: Job
+            lateinit var loading: InterstitialLoadingDialog
             scenario.onActivity { activity ->
-                job = activity.launchInterstitialRequest("test-auto-hide", { calls++; assertTrue(it) }) {
-                    ADLoadingDialog.show(activity)
+                job = activity.launchInterstitialRequest("test-auto-hide", { calls++; result = it }) { dialog ->
+                    loading = dialog
+                    loading.show()
                     response.await()
                 }
             }
-            // 等待 SDK renderer 已建立；仅隐藏弹框不是用户取消，广告实际结束前不能续接。
+            // 等待 加载弹框已创建；仅隐藏弹框不是用户取消，广告实际结束前不能续接。
             lateinit var close: View
-            onView(withId(R.id.ad_loading_close)).check { view, error ->
+            onView(withId(R.id.ad_loading_close)).inRoot(isDialog()).check { view, error ->
                 if (error != null) throw error
                 close = view
             }
             scenario.onActivity {
-                ADLoadingDialog.hide()
+                loading.hide()
+                assertEquals(0, calls)
+                assertTrue(job.isActive)
+                // 模拟平台接受展示后暂停宿主，续接仍应等待广告关闭。
+                val gate = FullscreenAdRequest(canPresent = { true })
+                loading.request = gate
+                assertTrue(gate.beginSubmission())
+                gate.finishSubmission(accepted = true)
+            }
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED)
+            scenario.onActivity {
                 assertEquals(0, calls)
                 assertTrue(job.isActive)
                 response.complete(true)
@@ -134,12 +149,13 @@ class InterstitialLoadingCloseDeviceTest {
             scenario.onActivity { activity ->
                 assertEquals(1, calls)
                 assertTrue(job.isCompleted)
+                assertEquals(true, result)
                 assertNull(activity.window.decorView.getTag(R.id.ad_loading_request))
             }
         }
     }
 
-    /** SDK 的 dismiss 动画异步销毁全局弹框，等旧窗口脱离后才启动下一例，避免污染其 show continuation。 */
+    /** 确认旧窗口已经脱离。 */
     private fun awaitDetached(view: View) {
         val deadline = SystemClock.uptimeMillis() + 5_000
         while (SystemClock.uptimeMillis() < deadline) {
@@ -148,6 +164,6 @@ class InterstitialLoadingCloseDeviceTest {
             if (!attached) return
             SystemClock.sleep(25)
         }
-        fail("SDK loading window did not detach")
+        fail("Loading window did not detach")
     }
 }

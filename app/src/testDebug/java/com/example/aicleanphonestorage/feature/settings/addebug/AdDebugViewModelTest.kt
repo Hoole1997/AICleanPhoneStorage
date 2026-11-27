@@ -2,7 +2,6 @@ package com.example.aicleanphonestorage.feature.settings.addebug
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
-import com.android.common.bill.ads.bidding.AdSourceController.AdSource
 import com.example.aicleanphonestorage.app.ad.AdInitializationState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -49,7 +48,7 @@ class AdDebugViewModelTest {
         runTest(mainDispatcher.dispatcher) {
             sdkState.value = AdInitializationState.INITIALIZING
             val readGate = CompletableDeferred<Unit>()
-            val settings = FakeAdDebugSettings(AdDebugControls(AdSource.GAM, false)).apply {
+            val settings = FakeAdDebugSettings(AdDebugControls(DebugAdSource.GAM, false)).apply {
                 controlsReadGate = readGate
             }
             val model = model(settings)
@@ -62,7 +61,7 @@ class AdDebugViewModelTest {
             readGate.complete(Unit)
             runCurrent()
             assertFalse(model.state.value.loading)
-            assertEquals(AdSource.GAM, model.state.value.source)
+            assertEquals(DebugAdSource.GAM, model.state.value.source)
             assertFalse(model.state.value.globalEnabled)
             assertFalse(model.state.value.sdkReady)
             assertFalse(model.beginShow())
@@ -70,7 +69,7 @@ class AdDebugViewModelTest {
             sdkState.value = AdInitializationState.READY
             runCurrent()
             assertTrue(model.state.value.sdkReady)
-            assertEquals(AdSource.GAM, model.state.value.source)
+            assertEquals(DebugAdSource.GAM, model.state.value.source)
             assertFalse(model.state.value.globalEnabled)
             assertFalse(model.beginShow())
             model.setGlobalEnabled(true)
@@ -88,15 +87,15 @@ class AdDebugViewModelTest {
 
             assertTrue(model.beginShow())
             assertFalse(model.beginShow())
-            model.selectSource(AdSource.ADMOB)
-            model.selectFormat(DebugAdFormat.BANNER)
+            model.selectSource(DebugAdSource.ADMOB)
+            model.selectFormat(DebugAdFormat.NATIVE)
             model.setGlobalEnabled(false)
             model.resetDefaults()
             model.refresh()
             runCurrent()
 
             assertTrue(model.state.value.busy)
-            assertEquals(AdSource.BIDDING, model.state.value.source)
+            assertEquals(DebugAdSource.BIDDING, model.state.value.source)
             assertEquals(DebugAdFormat.INTERSTITIAL, model.state.value.format)
             assertTrue(model.state.value.globalEnabled)
             assertTrue(settings.mutations.isEmpty())
@@ -112,13 +111,13 @@ class AdDebugViewModelTest {
             runCurrent()
             settings.sourceWriteGate = mutationGate
 
-            model.selectSource(AdSource.TOPON)
+            model.selectSource(DebugAdSource.TOPON)
             assertTrue(model.state.value.loading)
             assertFalse(model.beginShow())
             runCurrent()
             assertEquals(1, settings.activeCalls)
 
-            model.selectSource(AdSource.GAM)
+            model.selectSource(DebugAdSource.GAM)
             model.selectFormat(DebugAdFormat.NATIVE)
             model.setGlobalEnabled(false)
             model.resetDefaults()
@@ -129,7 +128,7 @@ class AdDebugViewModelTest {
             mutationGate.complete(Unit)
             runCurrent()
             assertFalse(model.state.value.loading)
-            assertEquals(AdSource.TOPON, model.state.value.source)
+            assertEquals(DebugAdSource.TOPON, model.state.value.source)
             assertEquals(DebugAdFormat.INTERSTITIAL, model.state.value.format)
             assertTrue(model.state.value.globalEnabled)
             assertEquals(1, settings.maxConcurrentCalls)
@@ -139,7 +138,7 @@ class AdDebugViewModelTest {
     @Test
     fun `failed initial read reports an error and a later refresh can recover`() =
         runTest(mainDispatcher.dispatcher) {
-            val settings = FakeAdDebugSettings(AdDebugControls(AdSource.PANGLE, false)).apply {
+            val settings = FakeAdDebugSettings(AdDebugControls(DebugAdSource.PANGLE, false)).apply {
                 readFailure = IllegalStateException("Private SDK details must not be displayed")
             }
             val model = model(settings)
@@ -155,7 +154,7 @@ class AdDebugViewModelTest {
             model.refresh()
             runCurrent()
             assertFalse(model.state.value.loading)
-            assertEquals(AdSource.PANGLE, model.state.value.source)
+            assertEquals(DebugAdSource.PANGLE, model.state.value.source)
             assertFalse(model.state.value.globalEnabled)
             assertTrue(model.state.value.diagnostics.contains(settings.diagnosticText))
         }
@@ -168,24 +167,24 @@ class AdDebugViewModelTest {
             runCurrent()
             settings.sourceWriteFailure = IllegalArgumentException("secret")
 
-            model.selectSource(AdSource.MAX)
+            model.selectSource(DebugAdSource.MAX)
             runCurrent()
             assertFalse(model.state.value.loading)
-            assertEquals(AdSource.BIDDING, model.state.value.source)
-            assertEquals(AdSource.BIDDING, settings.controls.source)
+            assertEquals(DebugAdSource.BIDDING, model.state.value.source)
+            assertEquals(DebugAdSource.BIDDING, settings.controls.source)
             assertTrue(model.state.value.result.startsWith(messages.operationFailed))
             assertFalse(model.state.value.result.contains("secret"))
 
             settings.sourceWriteFailure = null
-            model.selectSource(AdSource.MAX)
+            model.selectSource(DebugAdSource.MAX)
             runCurrent()
             assertFalse(model.state.value.loading)
-            assertEquals(AdSource.MAX, model.state.value.source)
+            assertEquals(DebugAdSource.MAX, model.state.value.source)
             assertTrue(model.beginShow())
         }
 
     @Test
-    fun `diagnostic failure is visible and retry reads actual persisted controls`() =
+    fun `diagnostic failure is visible and retry reads actual controls`() =
         runTest(mainDispatcher.dispatcher) {
             val settings = FakeAdDebugSettings()
             val model = model(settings)
@@ -209,26 +208,26 @@ class AdDebugViewModelTest {
     @Test
     fun `selected valid format survives recreation and drives subsequent diagnostics`() =
         runTest(mainDispatcher.dispatcher) {
-            val saved = SavedStateHandle(mapOf(FORMAT_KEY to DebugAdFormat.BANNER.name))
+            val saved = SavedStateHandle(mapOf(FORMAT_KEY to DebugAdFormat.NATIVE.name))
             val settings = FakeAdDebugSettings()
             val original = model(settings, saved)
             runCurrent()
-            assertEquals(DebugAdFormat.BANNER, original.state.value.format)
+            assertEquals(DebugAdFormat.NATIVE, original.state.value.format)
 
-            original.selectFormat(DebugAdFormat.FULL_SCREEN_NATIVE)
+            original.selectFormat(DebugAdFormat.REWARDED)
             runCurrent()
             val restored = model(settings, SavedStateHandle(mapOf(FORMAT_KEY to saved.get<String>(FORMAT_KEY))))
             runCurrent()
 
-            assertEquals(DebugAdFormat.FULL_SCREEN_NATIVE, restored.state.value.format)
-            assertEquals(DebugAdFormat.FULL_SCREEN_NATIVE, settings.diagnosticQueries.last().first)
+            assertEquals(DebugAdFormat.REWARDED, restored.state.value.format)
+            assertEquals(DebugAdFormat.REWARDED, settings.diagnosticQueries.last().first)
         }
 
     @Test
-    fun `unknown saved format falls back to an available preview format`() =
+    fun `removed Bill format falls back to an available ReMax preview format`() =
         runTest(mainDispatcher.dispatcher) {
             val settings = FakeAdDebugSettings()
-            val model = model(settings, SavedStateHandle(mapOf(FORMAT_KEY to "REMOVED_SDK_FORMAT")))
+            val model = model(settings, SavedStateHandle(mapOf(FORMAT_KEY to "FULL_SCREEN_NATIVE")))
             runCurrent()
 
             assertEquals(DebugAdFormat.INTERSTITIAL, model.state.value.format)
@@ -239,7 +238,7 @@ class AdDebugViewModelTest {
     @Test
     fun `reset restores bidding and enabled ads from fixed source with ads disabled`() =
         runTest(mainDispatcher.dispatcher) {
-            val settings = FakeAdDebugSettings(AdDebugControls(AdSource.MAX, false))
+            val settings = FakeAdDebugSettings(AdDebugControls(DebugAdSource.MAX, false))
             val model = model(settings)
             runCurrent()
 
@@ -247,8 +246,8 @@ class AdDebugViewModelTest {
             runCurrent()
 
             assertEquals(listOf("reset"), settings.mutations)
-            assertEquals(AdDebugControls(AdSource.BIDDING, true), settings.controls)
-            assertEquals(AdSource.BIDDING, model.state.value.source)
+            assertEquals(AdDebugControls(DebugAdSource.BIDDING, true), settings.controls)
+            assertEquals(DebugAdSource.BIDDING, model.state.value.source)
             assertTrue(model.state.value.globalEnabled)
             assertEquals(messages.restored, model.state.value.result)
             assertFalse(model.state.value.loading)
@@ -301,14 +300,14 @@ class AdDebugViewModelTest {
             runCurrent()
             settings.sourceWriteGate = CompletableDeferred()
 
-            model.selectSource(AdSource.GAM)
+            model.selectSource(DebugAdSource.GAM)
             runCurrent()
             assertEquals(1, settings.activeCalls)
             models.clear()
             runCurrent()
 
             assertEquals(0, settings.activeCalls)
-            assertEquals(AdSource.BIDDING, settings.controls.source)
+            assertEquals(DebugAdSource.BIDDING, settings.controls.source)
         }
 
     private fun model(
@@ -323,9 +322,9 @@ class AdDebugViewModelTest {
     }
 }
 
-/** 可挂起或失败的边界替身，用于模拟真实 SDK 持久化访问，而不初始化广告运行时。 */
+/** 可挂起或失败的边界替身，用于模拟调试控制与 SDK 状态读取，而不初始化广告运行时。 */
 private class FakeAdDebugSettings(
-    var controls: AdDebugControls = AdDebugControls(AdSource.BIDDING, true),
+    var controls: AdDebugControls = AdDebugControls(DebugAdSource.BIDDING, true),
 ) : AdDebugSettings {
     var controlsReadGate: CompletableDeferred<Unit>? = null
     var sourceWriteGate: CompletableDeferred<Unit>? = null
@@ -334,7 +333,7 @@ private class FakeAdDebugSettings(
     var diagnosticFailure: Exception? = null
     val diagnosticText = "actual test SDK status"
     val mutations = mutableListOf<String>()
-    val diagnosticQueries = mutableListOf<Pair<DebugAdFormat, AdSource>>()
+    val diagnosticQueries = mutableListOf<Pair<DebugAdFormat, DebugAdSource>>()
     var activeCalls = 0
         private set
     var maxConcurrentCalls = 0
@@ -346,7 +345,7 @@ private class FakeAdDebugSettings(
         controls
     }
 
-    override suspend fun setSource(source: AdSource) = call {
+    override suspend fun setSource(source: DebugAdSource) = call {
         mutations += "source:${source.name}"
         sourceWriteGate?.await()
         sourceWriteFailure?.let { throw it }
@@ -360,10 +359,10 @@ private class FakeAdDebugSettings(
 
     override suspend fun resetDefaults() = call {
         mutations += "reset"
-        controls = AdDebugControls(AdSource.BIDDING, true)
+        controls = AdDebugControls(DebugAdSource.BIDDING, true)
     }
 
-    override suspend fun diagnostics(format: DebugAdFormat, source: AdSource): String = call {
+    override suspend fun diagnostics(format: DebugAdFormat, source: DebugAdSource): String = call {
         diagnosticQueries += format to source
         diagnosticFailure?.let { throw it }
         diagnosticText

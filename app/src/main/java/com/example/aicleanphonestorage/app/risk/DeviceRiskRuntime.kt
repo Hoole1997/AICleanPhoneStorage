@@ -2,8 +2,7 @@ package com.example.aicleanphonestorage.app.risk
 
 import android.app.Application
 import android.util.Log
-import com.android.common.bill.BillConfig
-import com.android.common.risk.AdRisk
+import com.remax.ads.Platform
 import com.example.aicleanphonestorage.BuildConfig
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
@@ -12,7 +11,13 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import net.corekit.core.controller.ChannelUserController
 
@@ -23,6 +28,10 @@ import net.corekit.core.controller.ChannelUserController
 internal object DeviceRiskRuntime {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val policyRefresh = Mutex()
+    private val policy = MutableSharedFlow<DeviceAdRiskConfig>(replay = 1)
+    private val platformRestrictions = MutableStateFlow<Set<Platform>>(emptySet())
+    val blockedPlatforms = platformRestrictions.asStateFlow()
     @Volatile private var coordinator: DeviceRiskCoordinator? = null
 
     fun initialize(application: Application, telemetryReady: Deferred<Boolean>) {
@@ -30,7 +39,14 @@ internal object DeviceRiskRuntime {
             if (coordinator != null) return
             val telemetry = DeviceRiskTelemetry()
             val bridge = DeviceRiskPolicyBridge(
-                scope, AdRisk.signalConfig, AdRisk::updatePlatformRestriction, telemetry::reportAdBlock,
+                scope, policy,
+                { platform, restricted ->
+                    platformRestrictions.value = if (restricted) {
+                        platformRestrictions.value + platform
+                    } else platformRestrictions.value - platform
+                    true
+                },
+                telemetry::reportAdBlock,
             )
             val sdk = try {
                 createDeviceRiskSdk(application, telemetry::reportXmEvent)
@@ -66,7 +82,7 @@ internal object DeviceRiskRuntime {
                     DeviceRiskStatus.APPLIED) bridge.confirmInitialDecision()
             }
             if (enabled) {
-                installCollectAdCallbacks(application)
+                scope.launch { refreshPolicy(application) }
                 uploadForPaidUser(sdk, telemetryReady)
             }
             detector.start()
@@ -84,16 +100,10 @@ internal object DeviceRiskRuntime {
         override fun uploadDeviceInfo() = Unit
     }
 
-    private fun installCollectAdCallbacks(application: Application) {
-        val broadcaster = CollectAdEventBroadcaster(application)
-        // Bill 是单回调槽：组合已有处理，收益仍由 RevenueAdManager 上报，不能再报一遍收益。
-        val previousRevenue = BillConfig.onAdRevenue
-        val previousClick = BillConfig.onAdClick
-        BillConfig.onAdRevenue = { data ->
-            try { previousRevenue?.invoke(data) } finally { broadcaster.sendImpression(data) }
-        }
-        BillConfig.onAdClick = { data ->
-            try { previousClick?.invoke(data) } finally { broadcaster.sendClick(data) }
+    suspend fun refreshPolicy(application: Application) {
+        if (coordinator == null || !BuildConfig.XM_RISK_ENABLED) return
+        withContext(Dispatchers.IO) {
+            policyRefresh.withLock { policy.emit(DeviceAdRiskConfig.read(application)) }
         }
     }
 

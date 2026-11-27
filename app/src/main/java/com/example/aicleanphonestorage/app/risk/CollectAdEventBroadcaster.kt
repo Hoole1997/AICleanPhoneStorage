@@ -25,7 +25,6 @@ internal class CollectAdEventBroadcaster(context: Context) {
                 putExtra("platformName", data.platform)
                 putExtra("adUnitId", data.adRevenueUnit)
                 putExtra("networkName", data.adRevenueNetwork)
-                // Bill 对拿不到聚合广告源 ID 的情况已回退为广告位 ID。
                 putExtra("networkPlacementId", data.adSourceId)
             }
             LocalBroadcastManager.getInstance(applicationContext).sendBroadcast(intent)

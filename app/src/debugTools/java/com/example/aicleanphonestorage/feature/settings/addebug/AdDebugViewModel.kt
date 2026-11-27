@@ -8,10 +8,10 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.android.common.bill.ads.bidding.AdSourceController.AdSource
 import com.example.aicleanphonestorage.R
 import com.example.aicleanphonestorage.app.ad.AdInitializationState
 import com.example.aicleanphonestorage.app.ad.AdSdkInitializer
+import com.remax.ads.Platform
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,21 +19,26 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-internal enum class DebugAdFormat { APP_OPEN, INTERSTITIAL, REWARDED, FULL_SCREEN_NATIVE, NATIVE, BANNER }
+internal enum class DebugAdFormat { APP_OPEN, INTERSTITIAL, REWARDED, NATIVE }
 
-internal data class AdDebugControls(val source: AdSource, val globalEnabled: Boolean)
+internal enum class DebugAdSource(val platform: Platform?) {
+    BIDDING(null), ADMOB(Platform.ADMOB), GAM(Platform.GAM), PANGLE(Platform.PANGLE),
+    TOPON(Platform.TOPON), MAX(Platform.MAX),
+}
+
+internal data class AdDebugControls(val source: DebugAdSource, val globalEnabled: Boolean)
 
 /** 配置/诊断不依赖 Activity；广告 View 和 SDK 展示协程只属于独立预览页。 */
 internal interface AdDebugSettings {
     suspend fun readControls(): AdDebugControls
-    suspend fun setSource(source: AdSource)
+    suspend fun setSource(source: DebugAdSource)
     suspend fun setGlobalEnabled(enabled: Boolean)
     suspend fun resetDefaults()
-    suspend fun diagnostics(format: DebugAdFormat, source: AdSource): String
+    suspend fun diagnostics(format: DebugAdFormat, source: DebugAdSource): String
 }
 
 internal data class AdDebugState(
-    val source: AdSource = AdSource.BIDDING,
+    val source: DebugAdSource = DebugAdSource.BIDDING,
     val format: DebugAdFormat = DebugAdFormat.INTERSTITIAL,
     val globalEnabled: Boolean = true,
     val loading: Boolean = true,
@@ -66,7 +71,7 @@ internal class AdDebugViewModel(
         }
     }
 
-    fun selectSource(source: AdSource) {
+    fun selectSource(source: DebugAdSource) {
         if (source == current.value.source) return
         change { settings.setSource(source) }
     }
@@ -113,7 +118,7 @@ internal class AdDebugViewModel(
             try {
                 operation()
                 val controls = settings.readControls()
-                // 配置读回成功就先发布真实控件值；诊断不可用不能让已生效的 SDK 开关看起来仍是旧值。
+                // 先发布已生效的控件状态。即使诊断查询失败，也能看到刚应用的广告测试限制。
                 current.update { it.copy(source = controls.source, globalEnabled = controls.globalEnabled,
                     sdkReady = sdkState.value == AdInitializationState.READY) }
                 val detail = settings.diagnostics(current.value.format, controls.source)
@@ -135,7 +140,7 @@ internal class AdDebugViewModel(
 
         fun factory(application: Application): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                AdDebugViewModel(createSavedStateHandle(), SdkAdDebugSettings(), messages = AdDebugMessages(
+                AdDebugViewModel(createSavedStateHandle(), SdkAdDebugSettings, messages = AdDebugMessages(
                     application.getString(R.string.ad_debug_state_operation_failed),
                     application.getString(R.string.ad_debug_state_cancelled),
                     application.getString(R.string.ad_debug_state_restored),

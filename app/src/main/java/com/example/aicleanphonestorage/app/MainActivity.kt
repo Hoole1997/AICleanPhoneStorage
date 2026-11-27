@@ -293,8 +293,12 @@ class MainActivity : AppCompatActivity() {
         lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
             override fun onResume(owner: androidx.lifecycle.LifecycleOwner) = trackHomeState()
         })
-        com.example.aicleanphonestorage.app.ad.NativeAdCoordinator(this, nativeHome,
-            com.example.aicleanphonestorage.app.ad.NativeAdPlacements.HOME)
+        com.example.aicleanphonestorage.app.ad.NativeAdCoordinator(
+            this,
+            nativeHome,
+            com.example.aicleanphonestorage.app.ad.NativeAdPlacements.HOME,
+            retainResultOnDetach = true,
+        )
         homeExitAds = HomeExitAdCoordinator(this, binding.root)
         if (homeExitAds.accept(intent)) homeActions.cancelPending()
         if (intent.getBooleanExtra(StartupNavigation.PERMISSION_COMPLETED, false))

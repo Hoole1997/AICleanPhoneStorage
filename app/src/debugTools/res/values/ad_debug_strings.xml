@@ -2,7 +2,7 @@
 <!-- Internal DEBUG tools deliberately support English and Simplified Chinese; other locales use English. -->
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="settings_ad_debug">DEBUG · Advertising</string>
-    <string name="ad_debug_description">Choose a source and format, then tap Show ad. SDK limits and fill still apply. Source and ad switch persist across restarts; Restore defaults restores automatic bidding and enables ads.</string>
+    <string name="ad_debug_description">Choose a source and format, then tap Show ad. SDK limits and fill still apply. Source and ad controls apply to the current app process.</string>
     <string name="ad_debug_controls">Ad controls</string>
     <string name="ad_debug_global_enabled">Enable SDK ads</string>
     <string name="ad_debug_source">Ad source</string>
@@ -24,7 +24,15 @@
     <string name="ad_debug_format_app_open">App open</string>
     <string name="ad_debug_format_interstitial">Interstitial</string>
     <string name="ad_debug_format_rewarded">Rewarded</string>
-    <string name="ad_debug_format_full_screen_native">Full-screen native</string>
     <string name="ad_debug_format_native">Native preview</string>
-    <string name="ad_debug_format_banner">Banner preview</string>
+    <string name="ad_debug_preview_background">Preview cancelled before submission because the page lost focus.</string>
+    <string name="ad_debug_preview_unavailable">Preview unavailable because the SDK is still initializing or failed to start.</string>
+    <string name="ad_debug_sdk_load_timeout">SDK load timed out while waiting for eligible inventory.</string>
+    <string name="ad_debug_sdk_no_inventory">SDK reported no eligible inventory.</string>
+    <string name="ad_debug_sdk_native_submitted">SDK submitted the native preview.</string>
+    <string name="ad_debug_sdk_closed">SDK reported that the ad closed.</string>
+    <string name="ad_debug_sdk_show_failed">SDK reported a display failure (%1$s).</string>
+    <string name="ad_debug_sdk_reward_earned">Reward earned.</string>
+    <string name="ad_debug_sdk_reward_missing">Reward unavailable.</string>
+    <string name="ad_debug_preview_consent">Preview unavailable until the app can request ads.</string>
 </resources>

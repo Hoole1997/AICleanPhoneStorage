@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.aicleanphonestorage.app.ad.NativeAdCoordinator
 import com.example.aicleanphonestorage.app.ad.NativeAdPlacements
+import com.example.aicleanphonestorage.app.ad.canPresentAdIn
 import com.example.aicleanphonestorage.core.ui.loading.LoadingUiState
 import com.example.aicleanphonestorage.core.ui.loading.TaskLoadingDialogFragment
 import com.example.aicleanphonestorage.feature.settings.AboutActivity
@@ -52,7 +53,13 @@ class ScanDialogNativeAdTest {
                     pending
                 }
             }
-            instrumentation.waitForIdleSync()
+            await {
+                var ready = false
+                scenario.onActivity { activity ->
+                    ready = activity.canPresentAdIn(container) && !activity.canPresentAdIn()
+                }
+                ready
+            }
             scenario.onActivity { activity ->
                 assertEquals(1, calls)
                 repeat(3) {

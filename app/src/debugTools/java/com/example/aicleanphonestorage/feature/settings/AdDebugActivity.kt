@@ -13,13 +13,13 @@ import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.android.common.bill.ads.bidding.AdSourceController.AdSource
 import com.applovin.sdk.AppLovinSdk
 import com.example.aicleanphonestorage.R
 import com.example.aicleanphonestorage.databinding.ViewAdDebugBinding
 import com.example.aicleanphonestorage.feature.settings.addebug.AdDebugState
 import com.example.aicleanphonestorage.feature.settings.addebug.AdDebugViewModel
 import com.example.aicleanphonestorage.feature.settings.addebug.DebugAdFormat
+import com.example.aicleanphonestorage.feature.settings.addebug.DebugAdSource
 import kotlinx.coroutines.launch
 
 /** 仅 debug 源集打包；工具页管理设置，独立预览 Activity 为 SDK 提供明确的销毁边界。 */
@@ -36,14 +36,8 @@ class AdDebugActivity : AppCompatActivity() {
         }
     }
 
-    private val sources = arrayOf(
-        AdSource.BIDDING, AdSource.ADMOB, AdSource.GAM,
-        AdSource.PANGLE, AdSource.TOPON, AdSource.MAX,
-    )
-    private val formats = arrayOf(
-        DebugAdFormat.APP_OPEN, DebugAdFormat.INTERSTITIAL, DebugAdFormat.REWARDED,
-        DebugAdFormat.FULL_SCREEN_NATIVE, DebugAdFormat.NATIVE, DebugAdFormat.BANNER,
-    )
+    private val sources = DebugAdSource.entries
+    private val formats = DebugAdFormat.entries
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -141,7 +135,7 @@ class AdDebugActivity : AppCompatActivity() {
         !rendering && !model.state.value.loading && !model.state.value.busy
 
     private fun errorMessage(error: Exception): String = getString(
-        R.string.ad_debug_error, error.message ?: error.javaClass.simpleName,
+        R.string.ad_debug_error, error.javaClass.simpleName,
     )
 
     private fun formatLabel(format: DebugAdFormat): String = getString(
@@ -149,9 +143,7 @@ class AdDebugActivity : AppCompatActivity() {
             DebugAdFormat.APP_OPEN -> R.string.ad_debug_format_app_open
             DebugAdFormat.INTERSTITIAL -> R.string.ad_debug_format_interstitial
             DebugAdFormat.REWARDED -> R.string.ad_debug_format_rewarded
-            DebugAdFormat.FULL_SCREEN_NATIVE -> R.string.ad_debug_format_full_screen_native
             DebugAdFormat.NATIVE -> R.string.ad_debug_format_native
-            DebugAdFormat.BANNER -> R.string.ad_debug_format_banner
         },
     )
 

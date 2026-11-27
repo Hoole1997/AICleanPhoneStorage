@@ -18,7 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** 每次请求使用独立宿主；结束页面会触发 SDK 自身的 Activity 销毁清理，不依赖其混淆内部 API。 */
+/** 每次请求使用独立宿主；页面销毁时释放绑定在预览容器中的原生广告。 */
 class AdDebugPreviewActivity : AppCompatActivity() {
     private val presenter = SdkDebugAdPresenter()
     private lateinit var binding: ViewAdDebugPreviewBinding
@@ -85,7 +85,7 @@ class AdDebugPreviewActivity : AppCompatActivity() {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                finishWithResult(getString(R.string.ad_debug_error, error.message ?: error.javaClass.simpleName))
+                finishWithResult(getString(R.string.ad_debug_error, error.javaClass.simpleName))
             }
         }
     }
@@ -98,13 +98,13 @@ class AdDebugPreviewActivity : AppCompatActivity() {
     override fun onDestroy() {
         ProcessLifecycleOwner.get().lifecycle.removeObserver(processObserver)
         request?.cancel()
-        if (this::binding.isInitialized) presenter.clear(this, binding.adDebugPreviewContainer)
+        if (this::binding.isInitialized) presenter.clear(binding.adDebugPreviewContainer)
         super.onDestroy()
     }
 
     private fun resultIntent(message: String) = Intent().putExtra(EXTRA_RESULT, message.take(4_096))
 
-    private fun DebugAdFormat.isEmbedded() = this == DebugAdFormat.NATIVE || this == DebugAdFormat.BANNER
+    private fun DebugAdFormat.isEmbedded() = this == DebugAdFormat.NATIVE
 
     companion object {
         private const val EXTRA_FORMAT = "ad_debug.format"

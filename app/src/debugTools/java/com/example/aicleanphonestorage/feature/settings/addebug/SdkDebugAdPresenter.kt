@@ -1,135 +1,127 @@
 package com.example.aicleanphonestorage.feature.settings.addebug
 
-import android.view.View
+import android.util.Log
 import android.view.ViewGroup
 import androidx.annotation.MainThread
 import androidx.fragment.app.FragmentActivity
-import androidx.lifecycle.Lifecycle
-import com.android.common.bill.ads.AdResult
-import com.android.common.bill.ads.ext.AdShowExt
-import com.android.common.bill.ui.NativeAdStyleType
+import com.example.aicleanphonestorage.R
+import com.example.aicleanphonestorage.app.ad.AdConfiguration
+import com.example.aicleanphonestorage.app.ad.AdSdkInitializer
+import com.example.aicleanphonestorage.app.ad.ReMaxConsent
+import com.example.aicleanphonestorage.app.ad.awaitCompletion
+import com.example.aicleanphonestorage.app.ad.awaitPresentableInventory
+import com.example.aicleanphonestorage.app.ad.canPresentAdIn
 import com.example.aicleanphonestorage.app.risk.DeviceRiskRuntime
 import com.example.aicleanphonestorage.core.lifecycle.ForegroundTransitionGuard
-import kotlinx.coroutines.CancellationException
+import com.remax.ads.ShowListener
+import com.remax.ads.ShowResult
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * 展示只在独立的调试预览 Activity 中执行，本类不保存 Activity、View 或广告实例。
- *
- * 嵌入式原生/Banner 的宿主必须在清除或更换预览时 finish：当前发布 SDK 的
- * AdDestroyManager 未作为稳定公开 API 保留，SDK 会通过该 Activity 的 onDestroy
- * 释放展示资源。不能反射混淆类，也不能为了关闭预览销毁全局预加载缓存。
- */
+/** 每次预览在独立宿主发起，一次加载只对应一次展示请求。 */
 internal class SdkDebugAdPresenter {
     suspend fun show(
         activity: FragmentActivity,
         container: ViewGroup,
         format: DebugAdFormat,
     ): String = withContext(Dispatchers.Main.immediate) {
-        // 设置页来自正常启动路径，沿用启动页已执行的 consent 顺序和 allowed 处理方式。
-        // 不能在调试页再弹一次同意框，也不能跳过真实设备风控的首次有期限决策。
-        DeviceRiskRuntime.awaitInitialDecision()
-        currentCoroutineContext().ensureActive()
-        if (!activity.canRequestNow()) return@withContext "Preview cancelled: activity is not in the foreground."
+        // 预览沿用真实广告同意状态，调试控制不能绕过下游平台要求。
+        if (!ReMaxConsent.canRequestAds(activity)) return@withContext activity.getString(R.string.ad_debug_preview_consent)
+        if (!activity.canPresentAdIn()) return@withContext activity.getString(R.string.ad_debug_preview_background)
 
+        val ads = AdSdkInitializer.ads
+            ?: return@withContext activity.getString(R.string.ad_debug_preview_unavailable)
         val transition = ForegroundTransitionGuard.hold(PREVIEW_POSITION)
         try {
-            container.visibility = View.VISIBLE
-            when (format) {
-                DebugAdFormat.APP_OPEN -> describe(
-                    AdShowExt.showAppOpenAd(
-                        activity = activity,
-                        countdown = null,
-                        competeWithInterstitial = false,
-                        position = PREVIEW_POSITION,
-                    ),
-                )
-                DebugAdFormat.INTERSTITIAL -> describe(
-                    AdShowExt.showInterstitialAd(
-                        activity = activity,
-                        ignoreFullNative = true,
-                        countdown = null,
-                        position = PREVIEW_POSITION,
-                    ),
-                )
-                DebugAdFormat.REWARDED -> {
-                    var rewardEarned = false
-                    val result = AdShowExt.showRewardedAd(
-                        activity = activity,
-                        onRewardEarned = { rewardEarned = true },
-                        countdown = null,
-                        competeWithInterstitial = false,
-                        position = PREVIEW_POSITION,
-                    )
-                    "${describe(result)} Reward earned=$rewardEarned."
-                }
-                DebugAdFormat.FULL_SCREEN_NATIVE -> describe(
-                    AdShowExt.showFullScreenNativeAdInContainer(
-                        activity = activity,
-                        showInterstitial = false,
-                        position = PREVIEW_POSITION,
-                    ),
-                )
-                DebugAdFormat.NATIVE -> {
-                    val shown = AdShowExt.showNativeAdInContainer(
-                        // 传真实 FragmentActivity，确保 SDK 能绑定宿主销毁回调。
-                        context = activity,
-                        container = container,
-                        styleType = NativeAdStyleType.STANDARD,
-                        position = PREVIEW_POSITION,
-                    )
-                    if (shown) "SDK native result=true; preview bound to the container."
-                    else "SDK native result=false; no native preview was bound."
-                }
-                DebugAdFormat.BANNER -> describe(
-                    AdShowExt.showBannerAd(
-                        activity = activity,
-                        container = container,
-                        position = PREVIEW_POSITION,
-                    ),
-                )
-            }.also {
-                // 第三方 SDK 可能捕获取消并返回普通结果；已销毁页面不能因此发布迟到成功。
-                currentCoroutineContext().ensureActive()
+            val slot = ads.debugSlot(format)
+            when (withTimeoutOrNull(INVENTORY_TIMEOUT) {
+                slot.load()
+                slot.awaitPresentableInventory()
+            }) {
+                null -> return@withContext activity.getString(R.string.ad_debug_sdk_load_timeout)
+                false -> return@withContext activity.getString(R.string.ad_debug_sdk_no_inventory)
+                true -> Unit
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            currentCoroutineContext().ensureActive()
-            // 不显示 SDK 原始异常：其中可能附带广告位、请求 URL 或运行时凭据。
-            "Preview failed: SDK call threw an exception."
-        } catch (_: LinkageError) {
-            currentCoroutineContext().ensureActive()
-            "Preview failed: SDK runtime API is unavailable."
+            // 加载监听只负责库存；展示前重新核对宿主可见性，防止失焦或返回后迟到展示。
+            if (!activity.canPresentAdIn()) return@withContext activity.getString(R.string.ad_debug_preview_background)
+            if (!ReMaxConsent.canRequestAds(activity)) return@withContext activity.getString(R.string.ad_debug_preview_consent)
+            val excluded = DeviceRiskRuntime.blockedPlatforms.value
+
+            if (format == DebugAdFormat.NATIVE) {
+                val result = slot.show(activity, container, AdConfiguration.NATIVE_STYLE, excluded)
+                activity.describeRejection(result) ?: activity.getString(R.string.ad_debug_sdk_native_submitted)
+            } else {
+                val completion = CompletableDeferred<DisplayCompletion>()
+                var rewardEarned = false
+                val result = slot.show(activity, excluded, object : ShowListener {
+                    override fun onClose() {
+                        completion.complete(DisplayCompletion(rewardEarned = rewardEarned))
+                    }
+
+                    override fun onError(reason: String) {
+                        completion.complete(DisplayCompletion(reason, rewardEarned))
+                    }
+
+                    override fun onReward(label: String, amount: Int) {
+                        rewardEarned = true
+                    }
+                })
+                if (result !is ShowResult.Submitted) {
+                    return@withContext requireNotNull(activity.describeRejection(result))
+                }
+
+                val outcome = try {
+                    result.awaitCompletion(completion) { DisplayCompletion(rewardEarned = rewardEarned) }
+                } finally {
+                    completion.cancel()
+                }
+                val message = if (outcome.error == null) activity.getString(R.string.ad_debug_sdk_closed)
+                else activity.getString(R.string.ad_debug_sdk_show_failed, outcome.error.safeReason())
+                if (format == DebugAdFormat.REWARDED) {
+                    val reward = if (outcome.rewardEarned) R.string.ad_debug_sdk_reward_earned
+                    else R.string.ad_debug_sdk_reward_missing
+                    "$message ${activity.getString(reward)}"
+                } else {
+                    message
+                }
+            }
         } finally {
             transition.close()
         }
     }
 
-    /**
-     * 仅在独立预览宿主退出时清空 View；SDK 在同一 Activity 的 onDestroy 清理广告。
-     * activity 参数保留为宿主生命周期契约，不能在普通设置页复用此方法更换活跃广告。
-     */
     @MainThread
-    @Suppress("UNUSED_PARAMETER")
-    fun clear(activity: FragmentActivity, container: ViewGroup) {
-        container.removeAllViews()
+    fun clear(container: ViewGroup) {
+        // SDK 先解绑平台视图和事件，再移除预览容器的其余内容。
+        try {
+            AdSdkInitializer.ads?.release(container)
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "ReMax native preview release failed: ${error.javaClass.simpleName}")
+        } finally {
+            container.removeAllViews()
+        }
     }
 
-    private fun describe(result: AdResult<*>): String = when (result) {
-        is AdResult.Success -> "SDK result=Success; request completed."
-        // 代码保持 SDK 原值；不把任何失败或未知结果显示成成功，也不伪造填充。
-        is AdResult.Failure -> "SDK result=Failure; code=${result.error.code}."
+    private fun FragmentActivity.describeRejection(result: ShowResult): String? = when (result) {
+        ShowResult.NoInventory -> getString(R.string.ad_debug_sdk_no_inventory)
+        is ShowResult.Rejected -> getString(R.string.ad_debug_sdk_show_failed, result.reason.safeReason())
+        is ShowResult.Submitted -> null
     }
 
-    private fun FragmentActivity.canRequestNow(): Boolean =
-        !isFinishing && !isDestroyed && hasWindowFocus() &&
-            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    private fun String.safeReason(): String = if (this in SDK_REASONS) this else "unknown"
+
+    private data class DisplayCompletion(val error: String? = null, val rewardEarned: Boolean)
 
     private companion object {
-        const val PREVIEW_POSITION = "debug_ad_preview"
+        const val TAG = "AdDebugPreview"
+        val INVENTORY_TIMEOUT = 10.seconds
+        val SDK_REASONS = setOf(
+            "slot_disabled", "platform_blocked", "frequency_capped", "activity_unavailable", "unknown_native_style",
+            "container_required", "no_inventory", "platform_show_error", "closed_before_impression",
+            "released_before_impression",
+        )
     }
 }

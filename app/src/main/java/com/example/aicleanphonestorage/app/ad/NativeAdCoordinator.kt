@@ -2,18 +2,20 @@ package com.example.aicleanphonestorage.app.ad
 
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.isGone
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.Job
 
-/** 每个页面容器只加载一次。可见性完全交给 loadNative；GONE 的容器也必须能触发请求。 */
+/** 管理原生容器的请求和释放。GONE 的容器也能开始加载。 */
 internal class NativeAdCoordinator(
     private val activity: FragmentActivity,
     private val container: ViewGroup,
     private val slotKey: String,
     private val lifecycleOwner: LifecycleOwner = activity,
+    private val retainResultOnDetach: Boolean = false,
     private val request: (String, ViewGroup, (Boolean) -> Unit) -> Job = { slot, view, complete ->
         activity.loadNative(slot, view, call = complete)
     },
@@ -34,7 +36,14 @@ internal class NativeAdCoordinator(
 
     override fun onViewAttachedToWindow(view: View) = loadIfReady()
 
-    override fun onViewDetachedFromWindow(view: View) = Unit
+    override fun onViewDetachedFromWindow(view: View) {
+        if (disposed) return
+        // 首页只有一个由 Activity 持有的广告容器，列表滚出屏幕不会结束它的展示会话。
+        // 无填充也是已完成的结果，滚动无需再次请求。离屏时仅放弃尚未完成的等待。
+        if (retainResultOnDetach && completed) return
+        clearRequest()
+        attempted = false
+    }
 
     private fun loadIfReady() {
         if (
@@ -68,11 +77,17 @@ internal class NativeAdCoordinator(
     fun dispose() {
         if (disposed) return
         disposed = true
+        container.removeOnAttachStateChangeListener(this)
+        clearRequest()
+        lifecycleOwner.lifecycle.removeObserver(this)
+    }
+
+    private fun clearRequest() {
         generation++
         loading?.cancel()
         loading = null
-        container.removeOnAttachStateChangeListener(this)
+        AdSdkInitializer.ads?.release(container)
         container.removeAllViews()
-        lifecycleOwner.lifecycle.removeObserver(this)
+        container.isGone = true
     }
 }

@@ -5,12 +5,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.docview.push.NotificationDestination
 import com.example.aicleanphonestorage.feature.push.NotificationClickContext
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class StartupEntry(
     val destination: NotificationDestination,
@@ -25,8 +35,11 @@ internal data class StartupEntry(
 internal data class StartupState(
     val prepared: Boolean = false,
     val permissionCompleted: Boolean = false,
+    val startupRequestsStarted: Boolean = false,
     /** 只表示启动页的 consent 挂起调用已结束，不表示 allowed，也不保存用户授权凭据。 */
     val consentCompleted: Boolean = false,
+    /** SDK 已完成前置接线并提交加载，或本轮无需加载。 */
+    val adPreparationCompleted: Boolean = false,
     val adCompleted: Boolean = false,
     val minimumStayComplete: Boolean = false,
     val consumed: Boolean = false,
@@ -35,30 +48,35 @@ internal data class StartupState(
     val retentionAllowed: Boolean? = false,
 ) {
     val ready: Boolean
-        get() = prepared && permissionCompleted && consentCompleted && adCompleted && minimumStayComplete
+        get() = prepared && permissionCompleted && consentCompleted && adPreparationCompleted && adCompleted && minimumStayComplete
 }
 
 internal enum class StartupAdWaitEnd { OFFLINE, TIME_LIMIT, HOST_PAUSED }
 
 internal data class StartupAdWaitDeadline(val requestId: Long, val reason: StartupAdWaitEnd)
 
-/** 权限及 consent 调用结束且启动页可见后才开始广告阶段；最短停留从广告请求开始计算。 */
+/** 冷启动并行处理 UMP、广告准备与通知权限；全屏展示在窗口恢复后提交。 */
 internal class StartupViewModel(
     private val saved: SavedStateHandle,
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
     private val resolveNewUserFlow: (suspend () -> Boolean)? = null,
     private val resolveRetention: (suspend () -> Boolean)? = null,
     val adWaitMillis: Long = 10_000L,
+    private val prepareColdAds: (suspend (awaitForeground: suspend () -> Unit) -> Boolean)? = null,
     prepare: suspend () -> Unit,
 ) : ViewModel() {
-    // beginAd 只在前台有焦点并完成首帧后调用；旋转保留起点，进程重建重新开始。
+    // 展示阶段从有焦点的首帧开始，前置 SDK 接线时间计入广告预算。
     private var adStartedAt: Long? = null
     private var minimumStayJob: Job? = null
     private var sequence = 0L
     private var requestId: Long? = null
     private var cleared = false
-    private var visible = false
-    private var network = StartupNetworkState.UNKNOWN
+    private val visible = MutableStateFlow(false)
+    private val loadingVisible = MutableStateFlow(false)
+    private val network = MutableStateFlow(StartupNetworkState.UNKNOWN)
+    private val adRequestAllowed = MutableStateFlow(false)
+    private var coldPreparationJob: Job? = null
+    private var coldPreparationElapsedMillis = 0L
     private var submitted = false
     private var adWaitJob: Job? = null
     private var offlineJob: Job? = null
@@ -105,13 +123,16 @@ internal class StartupViewModel(
             submitted = false
             minimumStayJob?.cancel()
             adStartedAt = null
+            coldPreparationElapsedMillis = 0L
             saved[CONSUMED] = false
             requestId = null
             current.value =
                 StartupState(
                     prepared = current.value.prepared,
                     permissionCompleted = current.value.permissionCompleted,
+                    startupRequestsStarted = current.value.startupRequestsStarted,
                     consentCompleted = current.value.consentCompleted,
+                    adPreparationCompleted = current.value.adPreparationCompleted,
                     newUserFlow = if (resolveNewUserFlow == null) false else null,
                     retentionAllowed = if (resolveRetention == null) false else null,
                 )
@@ -153,11 +174,94 @@ internal class StartupViewModel(
         if (!cleared) current.value = current.value.copy(permissionCompleted = true)
     }
 
-    fun consentFinished() {
-        if (!cleared) current.value = current.value.copy(consentCompleted = true)
+    fun consentCheckStarted(allowAds: Boolean) {
+        if (cleared || current.value.consentCompleted) return
+        adRequestAllowed.value = allowAds
+        scheduleColdAdPreparation()
+        current.value = current.value.copy(startupRequestsStarted = true)
     }
 
-    /** 前置准备失败时不创建广告请求；继续等待原有权限及准备状态完成。 */
+    fun consentEligibilityChanged(allowAds: Boolean) {
+        if (!cleared && !current.value.consentCompleted) adRequestAllowed.value = allowAds
+    }
+
+    fun consentFinished(allowAds: Boolean = true) {
+        if (cleared || current.value.consentCompleted) return
+        adRequestAllowed.value = allowAds
+        if (allowAds) {
+            scheduleColdAdPreparation()
+            current.value = current.value.copy(startupRequestsStarted = true, consentCompleted = true)
+        } else {
+            coldPreparationJob?.cancel()
+            skipAd()
+            current.value = current.value.copy(
+                startupRequestsStarted = true,
+                consentCompleted = true,
+                adPreparationCompleted = true,
+            )
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun scheduleColdAdPreparation() {
+        if (current.value.adPreparationCompleted || coldPreparationJob?.isActive == true) return
+        val preparation = prepareColdAds
+        if (entry().hotStart || preparation == null) {
+            current.value = current.value.copy(adPreparationCompleted = true)
+            return
+        }
+        // 与 UMP 检查同时排队，只有 SDK 给出广告请求资格时才实际加载。ViewModel 跨活动重建保留本轮任务。
+        coldPreparationJob = viewModelScope.launch {
+            val (requested, elapsed) = adRequestAllowed.transformLatest { allowed ->
+                if (allowed) {
+                    val startedAt = clock()
+                    val requested = try { prepareColdAdsWithinBudget(preparation) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { false }
+                    emit(requested to (clock() - startedAt).coerceIn(0L, adWaitMillis))
+                }
+            }.first()
+            // UMP 收回旧会话资格时取消还没提交的准备。等待用户填写新表单不会消耗广告预算。
+            coldPreparationElapsedMillis = elapsed
+            if (!requested || elapsed >= adWaitMillis) skipAd()
+            current.value = current.value.copy(adPreparationCompleted = true)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun prepareColdAdsWithinBudget(
+        prepare: suspend (awaitForeground: suspend () -> Unit) -> Boolean,
+    ): Boolean = withTimeoutOrNull(adWaitMillis.milliseconds) {
+        coroutineScope {
+            val preload = async {
+                prepare {
+                    // 通知系统弹窗可让宿主暂停，STARTED 的页面仍可继续后台广告请求。
+                    combine(loadingVisible, adRequestAllowed) { foreground, allowed -> foreground && allowed }.first { it }
+                }
+            }
+            val offline = async {
+                combine(visible, network) { foreground, status -> foreground && status == StartupNetworkState.OFFLINE }
+                    .distinctUntilChanged()
+                    .transformLatest { offline ->
+                        if (offline) {
+                            delay(OFFLINE_WAIT_MS.milliseconds)
+                            emit(false)
+                        }
+                    }.first()
+            }
+            try {
+                select {
+                    preload.onAwait { it }
+                    offline.onAwait { it }
+                }
+            } finally {
+                preload.cancel()
+                offline.cancel()
+            }
+        }
+    } ?: false
+
+    /** 前置准备失败时结束广告等待，继续处理通知权限与页面路由。 */
     fun skipAd() {
         if (cleared || requestId != null || current.value.consumed || current.value.adCompleted) return
         current.value = current.value.copy(adCompleted = true, minimumStayComplete = true)
@@ -168,13 +272,14 @@ internal class StartupViewModel(
             current.value.prepared &&
             current.value.permissionCompleted &&
             current.value.consentCompleted &&
+            current.value.adPreparationCompleted &&
             !current.value.consumed &&
             !current.value.adCompleted &&
             requestId == null
 
     fun beginAd(): Long? {
         if (!canRequestAd()) return null
-        val startedAt = clock()
+        val startedAt = clock() - if (entry().hotStart) 0L else coldPreparationElapsedMillis
         adStartedAt = startedAt
         val id = ++sequence
         requestId = id
@@ -187,14 +292,18 @@ internal class StartupViewModel(
         return id
     }
 
+    fun loadingVisibilityChanged(value: Boolean) {
+        loadingVisible.value = value
+    }
+
     fun visibilityChanged(value: Boolean) {
-        visible = value
-        if (!value) network = StartupNetworkState.UNKNOWN
+        visible.value = value
+        if (!value) network.value = StartupNetworkState.UNKNOWN
         refreshOfflineWait()
     }
 
     fun networkChanged(value: StartupNetworkState) {
-        network = value
+        network.value = value
         refreshOfflineWait()
     }
 
@@ -208,7 +317,7 @@ internal class StartupViewModel(
 
     private fun refreshOfflineWait() {
         val id = requestId
-        if (cleared || !visible || network != StartupNetworkState.OFFLINE || submitted || id == null ||
+        if (cleared || !visible.value || network.value != StartupNetworkState.OFFLINE || submitted || id == null ||
             current.value.adWaitDeadline != null) {
             offlineJob?.cancel()
             offlineJob = null
@@ -217,7 +326,7 @@ internal class StartupViewModel(
         if (offlineJob?.isActive == true) return
         offlineJob = viewModelScope.launch {
             delay(OFFLINE_WAIT_MS)
-            if (visible && network == StartupNetworkState.OFFLINE) requestEndOfWait(id, StartupAdWaitEnd.OFFLINE)
+            if (visible.value && network.value == StartupNetworkState.OFFLINE) requestEndOfWait(id, StartupAdWaitEnd.OFFLINE)
         }
     }
 

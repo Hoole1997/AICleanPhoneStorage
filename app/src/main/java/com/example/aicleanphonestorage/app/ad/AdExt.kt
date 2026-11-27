@@ -1,124 +1,129 @@
 package com.example.aicleanphonestorage.app.ad
 
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.isVisible
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
-import com.android.common.bill.ads.AdResult
-import com.android.common.bill.ads.ext.AdShowExt
-import com.android.common.bill.ads.ext.AppOpenRequest
-import com.android.common.bill.ui.NativeAdStyleType
-import com.example.aicleanphonestorage.core.lifecycle.ForegroundTransitionGuard
 import com.example.aicleanphonestorage.app.risk.DeviceRiskRuntime
-import androidx.lifecycle.Lifecycle
-import kotlin.coroutines.coroutineContext
+import com.example.aicleanphonestorage.core.lifecycle.ForegroundTransitionGuard
+import com.remax.ads.ReMax
+import com.remax.ads.ShowListener
+import com.remax.ads.ShowResult
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import net.corekit.core.controller.AdSlotSwitchController
+import kotlinx.coroutines.withTimeoutOrNull
 
-// Slot Key 同时传给远程开关和 SDK position，保证展示统计保留真实业务来源。
-fun FragmentActivity.loadNative(
+private val PLACEMENT_WAIT = 5.seconds
+
+internal fun FragmentActivity.loadNative(
     positionName: String,
     container: ViewGroup,
-    styleType: NativeAdStyleType = NativeAdStyleType.STANDARD,
-    condition: () -> Boolean = { true },
-    call: (Boolean) -> Unit = {},
-) =
-    lifecycleScope.launch {
-        try {
-            android.util.Log.d("CleanAds", "Native request: slot=$positionName")
-            if (!condition.invoke() || !isAdSlotEnabled(positionName)) {
-                container.visibility = View.GONE
-                call.invoke(false)
-                return@launch
-            }
-
-            DeviceRiskRuntime.awaitInitialDecision()
-            coroutineContext.ensureActive()
-            if (!condition.invoke() || !isAdSlotEnabled(positionName) || !canRequestAfterRiskWait()) {
-                container.visibility = View.GONE
-                call.invoke(false)
-                return@launch
-            }
-
-            val success =
-                AdShowExt.showNativeAdInContainer(
-                    context = container.context,
-                    container = container,
-                    styleType = styleType,
-                    position = positionName,
-                )
-
-            coroutineContext.ensureActive()
-            android.util.Log.d("CleanAds", "Native result: slot=$positionName, success=$success")
-            if (success) {
-                container.visibility = View.VISIBLE
-                call.invoke(true)
-            } else {
-                container.visibility = View.GONE
-                call.invoke(false)
-            }
-        } catch (cancelled: CancellationException) {
-            // 生命周期取消不作为广告失败回调，避免后台旧请求覆盖新页面状态。
-            throw cancelled
-        } catch (_: Exception) {
-            coroutineContext.ensureActive()
-            container.visibility = View.GONE
-            call.invoke(false)
-        }
-    }
-
-fun FragmentActivity.loadInterstitial(
-    positionName: String,
-    condition: () -> Boolean = { true },
     call: (Boolean) -> Unit,
-) {
-    launchInterstitialRequest(positionName, call) {
-        if (!condition() || !isAdSlotEnabled(positionName)) return@launchInterstitialRequest false
-        DeviceRiskRuntime.awaitInitialDecision()
-        coroutineContext.ensureActive()
-        if (!condition() || !isAdSlotEnabled(positionName) || !canRequestAfterRiskWait()) {
-            return@launchInterstitialRequest false
-        }
-        AdShowExt.showInterstitialAd(this@loadInterstitial, position = positionName) is AdResult.Success
+) = lifecycleScope.launch {
+    val shown = try {
+        showNative(positionName, container)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Log.w("CleanAds", "Native request failed: slot=$positionName", error)
+        false
     }
+    // 容器可能在 SDK 调用中同步换了所有者。旧请求不得更新它的可见性。
+    currentCoroutineContext().ensureActive()
+    container.isVisible = shown
+    call(shown)
 }
+
+private suspend fun FragmentActivity.showNative(position: String, container: ViewGroup): Boolean {
+    val slot = withTimeoutOrNull(PLACEMENT_WAIT) {
+        val native = awaitAds(position)?.native(position) ?: return@withTimeoutOrNull null
+        native.load()
+        if (native.awaitPresentableInventory() && awaitAdWindow(container)) native else null
+    } ?: return false
+
+    currentCoroutineContext().ensureActive()
+    if (!canPresentAdIn(container) || !canRequestAdsAt(position)) return false
+    return slot.show(this, container, AdConfiguration.NATIVE_STYLE, DeviceRiskRuntime.blockedPlatforms.value, object : ShowListener {
+        override fun onError(reason: String) {
+            // SDK 替换旧广告也会触发释放回调。容器的主动释放由页面协调器管理。
+            if (reason != "released_before_impression") container.visibility = View.GONE
+        }
+    }) is ShowResult.Submitted
+}
+
+internal fun FragmentActivity.loadInterstitial(positionName: String, call: (Boolean) -> Unit) =
+    launchInterstitialRequest(positionName, call) { loading ->
+        val slot = withTimeoutOrNull(PLACEMENT_WAIT) {
+            val interstitial = awaitAds(positionName)?.interstitial(positionName)
+                ?: return@withTimeoutOrNull null
+            if (!awaitAdWindow()) return@withTimeoutOrNull null
+            if (!interstitial.isReady()) loading.show()
+            interstitial.load()
+            if (!interstitial.awaitPresentableInventory()) return@withTimeoutOrNull null
+            loading.hide()
+            if (awaitAdWindow()) interstitial else null
+        } ?: return@launchInterstitialRequest false
+
+        val request = FullscreenAdRequest(canPresent = { canPresentAdIn() && canRequestAdsAt(positionName) })
+        loading.request = request
+        slot.awaitFullscreen(this@loadInterstitial, request, positionName)
+    }
 
 internal fun FragmentActivity.loadSplash(
     positionName: String,
-    request: AppOpenRequest,
+    hotStart: Boolean,
+    request: FullscreenAdRequest,
     call: (Boolean) -> Unit,
 ) = lifecycleScope.launch {
-    val transition = ForegroundTransitionGuard.hold("splash:$positionName")
-    try {
-        val success = try {
-            if (!isAdSlotEnabled(positionName)) false
-            else {
-                DeviceRiskRuntime.awaitInitialDecision()
-                coroutineContext.ensureActive()
-                isAdSlotEnabled(positionName) && canRequestAfterRiskWait() &&
-                    AdShowExt.showAppOpenAd(this@loadSplash, request = request, position = positionName) is AdResult.Success
-            }
+    ForegroundTransitionGuard.hold("splash:$positionName").use {
+        val shown = try {
+            showSplash(positionName, hotStart, request)
         } catch (cancelled: CancellationException) {
             request.cancelBeforeShow()
-            // Activity 重建或截止取消仍有收尾回调，由 ViewModel 对照原请求编号。
             call(false)
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            Log.w("CleanAds", "Splash request failed: slot=$positionName", error)
             false
         }
-        call(success)
-    } finally {
-        transition.close()
+        call(shown)
     }
 }
 
-/** 有期限的应用级检测等待结束后，页面可能已离开前台；此时不启动旧页面的广告。 */
-private fun FragmentActivity.canRequestAfterRiskWait() =
-    !isFinishing && !isDestroyed && hasWindowFocus() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+private suspend fun FragmentActivity.showSplash(
+    position: String,
+    hotStart: Boolean,
+    request: FullscreenAdRequest,
+): Boolean {
+    val slot = awaitAds(position)?.appOpen(position) ?: return false
+    val ready = if (hotStart) {
+        DeviceRiskRuntime.awaitInitialDecision()
+        slot.isReadyForShow(DeviceRiskRuntime.blockedPlatforms.value)
+    } else {
+        // 冷启动由并行准备任务发起加载，这里只等待由风控允许展示的现有库存。
+        slot.awaitPresentableInventory()
+    }
+    if (!ready || !awaitAdWindow() || !canRequestAdsAt(position)) return false
+
+    return slot.awaitFullscreen(this, request, position)
+}
+
+private suspend fun FragmentActivity.awaitAds(position: String): ReMax? {
+    if (!canRequestAdsAt(position)) return null
+    val ads = AdSdkInitializer.awaitReady() ?: return null
+    // 初始化后复核点位和广告同意。设备风控由展示流程单独等待。
+    return ads.takeIf { canRequestAdsAt(position) }
+}
 
 internal fun isAdSlotEnabled(positionName: String): Boolean {
-    // 所有点位统一读取远程开关；请求入口不再保留测试强制放行分支。
-    return AdSlotSwitchController.isEnabled(positionName)
+    val config = AdSdkInitializer.ads?.config ?: return true
+    return config.slots?.get(positionName) == true
 }
+
+private fun FragmentActivity.canRequestAdsAt(position: String) =
+    ReMaxConsent.canRequestAds(this) && isAdSlotEnabled(position)

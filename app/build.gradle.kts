@@ -186,19 +186,32 @@ android {
 }
 
 apply(from = rootProject.file("gradle/product-risk-sdk.gradle.kts"))
-apply(from = rootProject.file("gradle/bill-sdk.gradle.kts"))
 
-val billAar = file("libs/bill-support_risk_1.0.23.aar")
-require(billAar.isFile) { "缺少 ${billAar.name}，请将 Bill AAR 放入 app/libs。" }
+configurations.configureEach {
+    resolutionStrategy.dependencySubstitution {
+        // 适配器继续使用原版发布包，统一链接到同一个 SDK Core，避免两套库存和重复类。
+        substitute(module("com.remax:ads-core")).using(project(":remax-ads-core"))
+    }
+}
 
 dependencies {
     implementation(files("libs/cloudscan_sdk_5.0.18.20250821.aar"))
     implementation("com.google.android.play:review:2.0.2")
     implementation(libs.lottie)
 
+    // 统计、归因和业务远程配置仍依赖 CoreKit；广告库存和展示由新版 ReMax 管理。
     implementation("com.github.toukaremax:core:1.0.15")
-    implementation(files(billAar))
-    implementation("com.github.toukaremax:ad-risk:1.0.8")
+    implementation(libs.remax.ads.core)
+    implementation(libs.remax.config.remote)
+    implementation(libs.remax.ump)
+    implementation(libs.remax.adapter.admob)
+    implementation(libs.remax.adapter.gam)
+    implementation(libs.remax.adapter.pangle)
+    implementation(libs.remax.adapter.topon)
+    implementation(libs.remax.adapter.max)
+    // MAX 适配器仅传递运行时依赖，联调工具直接调用 Mediation Debugger 需要编译类型。
+    add("debugImplementation", "com.applovin:applovin-sdk:13.6.4")
+    add("riskDebugImplementation", "com.applovin:applovin-sdk:13.6.4")
     implementation("com.google.code.gson:gson:2.13.1")
     implementation("androidx.localbroadcastmanager:localbroadcastmanager:1.0.0")
 
@@ -237,8 +250,6 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.test.core)
-    // SDK 将 XPopup 作为运行时依赖；设备测试需要它的公开窗口 API 采集实际弹框帧耗时。
-    androidTestImplementation("com.github.li-xiaojun:XPopup:2.10.0")
 }
 
 // 配置目录与 distribution flavor 同名，配置和 Firebase JSON 直接放在该目录。

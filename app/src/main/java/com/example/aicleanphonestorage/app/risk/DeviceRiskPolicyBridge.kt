@@ -1,8 +1,6 @@
 package com.example.aicleanphonestorage.app.risk
 
-import com.android.common.bill.ads.config.AdPlatform
-import com.android.common.risk.AdRestrictionScope
-import com.android.common.risk.AdRiskSignalConfig
+import com.remax.ads.Platform
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,19 +17,19 @@ import kotlinx.coroutines.launch
 
 /**
  * 将一次设备检测与最新远程策略聚合为 PROCESS 平台限制；配置变化只重算策略，不再检测设备。
- * 生命周期属于注入的应用 scope。此桥接应是宿主的 PROCESS 限制写入者，SDK 不提供按来源撤销 API。
+ * 生命周期属于注入的应用 scope。此桥接只维护本进程的设备检测限制。
  */
 internal class DeviceRiskPolicyBridge(
     scope: CoroutineScope,
-    signalConfig: Flow<AdRiskSignalConfig>,
-    private val updateRestriction: (AdPlatform, AdRestrictionScope, Boolean) -> Boolean,
+    signalConfig: Flow<DeviceAdRiskConfig>,
+    private val updateRestriction: (Platform, Boolean) -> Boolean,
     private val reportAdBlock: (DeviceRiskSignal, Int) -> Unit = { _, _ -> },
 ) {
     private data class Target(
         val version: Long,
         val ready: Boolean,
         val signals: Map<DeviceRiskSignal, Int>,
-        val platforms: Set<AdPlatform>,
+        val platforms: Set<Platform>,
         val attempted: Int = 0,
     )
 
@@ -39,10 +37,10 @@ internal class DeviceRiskPolicyBridge(
 
     private val lock = Any()
     private var snapshot: DeviceRiskSnapshot? = null
-    private var config = AdRiskSignalConfig()
+    private var config = DeviceAdRiskConfig()
     private var configurationReady = false
     // 只记录本桥接成功设置的限制；失败/超时不能清除未由本桥接设置的平台。
-    private val applied = mutableSetOf<AdPlatform>()
+    private val applied = mutableSetOf<Platform>()
     private val targets = MutableStateFlow(Target(0, true, emptyMap(), emptySet()))
     private val synchronization = MutableStateFlow(Synchronization(0, settled = true, successful = true))
     private val telemetryEnabled = MutableStateFlow(false)
@@ -114,7 +112,7 @@ internal class DeviceRiskPolicyBridge(
 
     private fun publishTargetLocked(attempted: Int = 0) {
         val signals = snapshot?.detectedSignals.orEmpty().associateWith(::policyFor)
-            .filterValues { it == AdRiskSignalConfig.BLOCK_ADMOB || it == AdRiskSignalConfig.BLOCK_ALL_ADS }
+            .filterValues { it == DeviceAdRiskConfig.BLOCK_ADMOB || it == DeviceAdRiskConfig.BLOCK_ALL_ADS }
         val platforms = signals.values.flatMap(::platformsFor).toSet()
         val next = Target(
             version = targets.value.version + 1,
@@ -164,10 +162,10 @@ internal class DeviceRiskPolicyBridge(
         }
     }
 
-    private fun updateLocked(platform: AdPlatform, restricted: Boolean) {
-        // PROCESS API 仅更新 SDK 内存；持锁使超时释放和迟到的旧 worker 写入互斥，不做 I/O。
+    private fun updateLocked(platform: Platform, restricted: Boolean) {
+        // 限制更新只写入宿主内存；持锁使超时释放和迟到的旧 worker 写入互斥，不做 I/O。
         val successful = try {
-            updateRestriction(platform, AdRestrictionScope.PROCESS, restricted)
+            updateRestriction(platform, restricted)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -217,9 +215,9 @@ internal class DeviceRiskPolicyBridge(
         DeviceRiskSignal.PLAY -> config.playAdConfig
     }
 
-    private fun platformsFor(policy: Int): Set<AdPlatform> = when (policy) {
-        AdRiskSignalConfig.BLOCK_ADMOB -> setOf(AdPlatform.ADMOB)
-        AdRiskSignalConfig.BLOCK_ALL_ADS -> AdPlatform.entries.toSet()
+    private fun platformsFor(policy: Int): Set<Platform> = when (policy) {
+        DeviceAdRiskConfig.BLOCK_ADMOB -> setOf(Platform.ADMOB)
+        DeviceAdRiskConfig.BLOCK_ALL_ADS -> Platform.entries.toSet()
         else -> emptySet()
     }
 

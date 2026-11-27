@@ -24,7 +24,7 @@ import kotlinx.coroutines.yield
 internal class HotStartAdCoordinator(
     private val application: Application,
     private val process: Lifecycle = ProcessLifecycleOwner.get().lifecycle,
-    private val eligible: suspend () -> Boolean = { HotStartAdEligibility.allowed() },
+    private val eligible: suspend () -> Boolean = { HotStartAdEligibility.allowed(application) },
     private val blocked: () -> Boolean = { ForegroundTransitionGuard.blocked },
     private val open: (Activity) -> Unit = { it.startActivity(StartupNavigation.hotIntent(it)) },
 ) : Application.ActivityLifecycleCallbacks, DefaultLifecycleObserver, AutoCloseable {
@@ -80,7 +80,7 @@ internal class HotStartAdCoordinator(
                 yield()
                 HotStartAdLog.event("entry_check_begin cycle=$attempt activity=$name")
                 if (!eligible()) {
-                    HotStartAdLog.event("entry_skipped cycle=$attempt reason=eligibility_rejected see=frequency_decision")
+                    HotStartAdLog.event("entry_skipped cycle=$attempt reason=eligibility_rejected see=eligibility_decision")
                     return@launch
                 }
                 val target = candidate.get()

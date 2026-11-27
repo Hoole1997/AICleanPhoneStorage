@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ad_loading">Ad Loading…</string>
+    <dimen name="ad_loading_dialog_width">248dp</dimen>
+</resources>

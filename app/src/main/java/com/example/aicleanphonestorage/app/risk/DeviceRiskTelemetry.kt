@@ -1,7 +1,6 @@
 package com.example.aicleanphonestorage.app.risk
 
 import android.util.Log
-import com.android.common.risk.AdRiskSignalConfig
 import net.corekit.core.report.ReportDataManager
 import java.lang.reflect.Array as ReflectArray
 import java.util.IdentityHashMap
@@ -35,8 +34,8 @@ internal class DeviceRiskTelemetry(
     /** 与 EasyLoan 协议一致：scope 是广告平台覆盖范围，与 PROCESS/TODAY 作用域无关。 */
     fun reportAdBlock(signal: DeviceRiskSignal, policy: Int) {
         val scope = when (policy) {
-            AdRiskSignalConfig.BLOCK_ADMOB -> "admob"
-            AdRiskSignalConfig.BLOCK_ALL_ADS -> "all"
+            DeviceAdRiskConfig.BLOCK_ADMOB -> "admob"
+            DeviceAdRiskConfig.BLOCK_ALL_ADS -> "all"
             else -> return
         }
         val name = when (signal) {

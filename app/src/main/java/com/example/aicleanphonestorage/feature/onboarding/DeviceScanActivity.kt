@@ -17,6 +17,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.aicleanphonestorage.R
 import com.example.aicleanphonestorage.app.CleanApplication
 import com.example.aicleanphonestorage.app.ad.InterstitialActions
+import com.example.aicleanphonestorage.app.ad.InterstitialPlacements
 import com.example.aicleanphonestorage.databinding.ScreenDeviceScanBinding
 import com.example.aicleanphonestorage.feature.startup.StartupEntry
 import com.example.aicleanphonestorage.feature.startup.StartupNavigation
@@ -123,5 +124,5 @@ class DeviceScanActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    internal companion object { const val START_CLEAN = "new_user_start_clean" }
+    internal companion object { const val START_CLEAN = InterstitialPlacements.NEW_USER_START_CLEAN }
 }

@@ -1,6 +1,5 @@
 package com.example.aicleanphonestorage.app.ad
 
-import com.android.common.bill.ads.config.AdPlatform
 import com.example.aicleanphonestorage.core.lifecycle.ForegroundTransitionGuard
 import org.junit.Assert.*
 import org.junit.Test
@@ -28,21 +27,28 @@ class HotStartStateTest {
         assertTrue(state.take())
     }
 
-    @Test fun eachSingleAllowedPlatformIsEnoughWhenTotalAllows() {
-        AdPlatform.entries.forEach { platform ->
-            assertTrue(HotStartAdEligibility.frequencyAllowed(true, setOf(platform)))
-        }
+    @Test fun rejectedSubmissionNeverMarksRequestSubmitted() {
+        var callbacks = 0
+        val request = FullscreenAdRequest(canPresent = { true }, submitted = { callbacks++ })
+        assertTrue(request.beginSubmission())
+        assertFalse(request.cancelBeforeShow())
+        request.finishSubmission(accepted = false)
+        assertFalse(request.isSubmitted)
+        assertFalse(request.beginSubmission())
+        assertEquals(0, callbacks)
     }
 
-    @Test fun totalBlockOrNoAllowedPlatformsStillRejectsHotStart() {
-        assertFalse(HotStartAdEligibility.frequencyAllowed(false, AdPlatform.entries.toSet()))
-        assertFalse(HotStartAdEligibility.frequencyAllowed(true, emptySet()))
-        assertFalse(HotStartAdEligibility.frequencyAllowed(false, emptySet()))
-    }
-
-    @Test fun gamDailyLimitDoesNotBlockOtherAllowedPlatforms() {
-        assertTrue(HotStartAdEligibility.frequencyAllowed(true,
-            setOf(AdPlatform.ADMOB, AdPlatform.TOPON, AdPlatform.PANGLE)))
+    @Test fun submissionRequiresEligibleWindowAndCommitsOnce() {
+        var focused = false
+        var callbacks = 0
+        val request = FullscreenAdRequest(canPresent = { focused }, submitted = { callbacks++ })
+        assertFalse(request.beginSubmission())
+        focused = true
+        assertTrue(request.beginSubmission())
+        request.finishSubmission(accepted = true)
+        assertTrue(request.isSubmitted)
+        assertFalse(request.beginSubmission())
+        assertEquals(1, callbacks)
     }
 
     @Test fun nestedExternalTransitionsReleaseIndependentlyAndOnlyOnce() {

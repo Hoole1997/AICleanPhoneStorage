@@ -1,5 +1,6 @@
 package com.example.aicleanphonestorage
 
+import android.content.Context
 import android.os.SystemClock
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
@@ -8,13 +9,31 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.android.common.bill.ads.ext.AppOpenRequest
+import androidx.test.platform.app.InstrumentationRegistry
+import com.example.aicleanphonestorage.app.ad.FullscreenAdRequest
+import com.example.aicleanphonestorage.app.ad.awaitFullscreen
+import com.example.aicleanphonestorage.app.ad.awaitInventory
+import com.example.aicleanphonestorage.app.ad.publishFullscreenClose
 import com.example.aicleanphonestorage.databinding.ScreenStartupBinding
 import com.example.aicleanphonestorage.feature.settings.AboutActivity
 import com.example.aicleanphonestorage.feature.startup.*
+import com.remax.ads.AdAdapter
+import com.remax.ads.AdCallbacks
+import com.remax.ads.AdConfig
+import com.remax.ads.AdFormat
+import com.remax.ads.Credentials
+import com.remax.ads.Event
+import com.remax.ads.LoadSpec
+import com.remax.ads.Money
+import com.remax.ads.Placement
+import com.remax.ads.Platform
+import com.remax.ads.Presentation
+import com.remax.ads.ReadyAd
+import com.remax.ads.ReMax
 import io.docview.push.NotificationDestination
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.launch
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,7 +53,7 @@ class StartupAdCoordinatorTest {
         ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
             lateinit var host: Host
             lateinit var complete: (Boolean) -> Unit
-            lateinit var gate: AppOpenRequest
+            lateinit var gate: FullscreenAdRequest
             var cancelled = 0
             scenario.onActivity { activity ->
                 host = bind(activity, network = kotlinx.coroutines.flow.MutableStateFlow(network), adWaitMillis = adWaitMillis,
@@ -85,7 +104,7 @@ class StartupAdCoordinatorTest {
         ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
             lateinit var host: Host
             lateinit var complete: (Boolean) -> Unit
-            lateinit var gate: AppOpenRequest
+            lateinit var gate: FullscreenAdRequest
             var requests = 0
             scenario.moveToState(Lifecycle.State.CREATED)
             scenario.onActivity { activity ->
@@ -272,6 +291,83 @@ class StartupAdCoordinatorTest {
         }
     }
 
+    @Test
+    fun sdkCloseEventResumesStartupExactlyOnce() {
+        ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
+            lateinit var host: Host
+            var gate: FullscreenAdRequest? = null
+            lateinit var requestJob: Job
+            lateinit var session: String
+            lateinit var adCallbacks: AdCallbacks
+            var completions = 0
+            var sdkCloseEvents = 0
+            scenario.onActivity { activity ->
+                val adapter = object : AdAdapter {
+                    override val platform = Platform.PANGLE
+                    override suspend fun initialize(context: Context, credentials: Credentials) = Unit
+
+                    override suspend fun load(context: Context, spec: LoadSpec) = object : ReadyAd {
+                        override fun present(target: Presentation, callbacks: AdCallbacks) {
+                            adCallbacks = callbacks
+                            callbacks.paid(Money(0.0, "USD"))
+                        }
+
+                    }
+                }
+                val sdk = ReMax.initialize(
+                    activity.application,
+                    AdConfig(units = mapOf(Placement(Platform.PANGLE, AdFormat.OPEN) to "fixture")),
+                    { event, attributes ->
+                        if (event == Event.POSITION.wire) session = attributes.getValue("session_id") as String
+                        if (event == Event.CLOSE.wire) sdkCloseEvents++
+                        publishFullscreenClose(event, attributes)
+                    },
+                    adapters = listOf(adapter),
+                )
+                host = bind(activity, cancel = { requestJob.cancel() }, onRequestGate = { gate = it }) { position, finish ->
+                    val activeGate = checkNotNull(gate)
+                    requestJob = activity.lifecycleScope.launch {
+                        val slot = sdk.appOpen(position)
+                        val shown = slot.awaitInventory() && slot.awaitFullscreen(activity, activeGate, position)
+                        completions++
+                        finish(shown)
+                    }
+                }
+                host.model.accept(StartupEntry(NotificationDestination.NETWORK))
+            }
+            waitUntil {
+                var submitted = false
+                scenario.onActivity {
+                    host.ads.windowFocusChanged(it.hasWindowFocus())
+                    submitted = gate?.isSubmitted == true
+                }
+                submitted
+            }
+            scenario.onActivity {
+                publishFullscreenClose(Event.CLOSE.wire, mapOf("session_id" to "another-session"))
+                publishFullscreenClose(Event.CLOSE.wire, mapOf("session_id" to session, "ad_format" to AdFormat.NATIVE.wire))
+            }
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            scenario.onActivity {
+                assertEquals(0, completions)
+                assertFalse(host.model.state.value.adCompleted)
+                // SDK 事件与关闭回调都可能到达，仍只续接一次。
+                adCallbacks.closed()
+                assertEquals(1, sdkCloseEvents)
+            }
+            waitUntil {
+                var ready = false
+                scenario.onActivity { ready = host.model.state.value.ready }
+                ready
+            }
+            scenario.onActivity {
+                assertEquals(1, completions)
+                assertEquals(NotificationDestination.NETWORK, host.model.consume()?.destination)
+                assertNull(host.model.consume())
+            }
+        }
+    }
+
     private data class Host(
         val model: StartupViewModel,
         val ads: StartupAdCoordinator,
@@ -285,7 +381,7 @@ class StartupAdCoordinatorTest {
         network: kotlinx.coroutines.flow.Flow<StartupNetworkState> = kotlinx.coroutines.flow.MutableStateFlow(StartupNetworkState.ONLINE),
         adWaitMillis: Long = 10_000L,
         cancel: () -> Unit = {},
-        onRequestGate: (AppOpenRequest) -> Unit = {},
+        onRequestGate: (FullscreenAdRequest) -> Unit = {},
         request: (String, (Boolean) -> Unit) -> Unit,
     ): Host {
         val model =
@@ -315,7 +411,10 @@ class StartupAdCoordinatorTest {
         )
         activity.lifecycleScope.launch { model.state.collect(renderer::render) }
         return Host(model, StartupAdCoordinator(activity, binding.root, model,
-            request = { position, gate, done -> onRequestGate(gate); request(position, done); cancel }, network = network), binding)
+            request = { position, gate, done -> onRequestGate(gate); request(position, done); cancel },
+            network = network,
+            slotEnabled = { true },
+        ), binding)
     }
 
     private fun waitUntil(check: () -> Boolean) {

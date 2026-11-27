@@ -18,6 +18,7 @@ internal class PushPermissionCoordinator(
     private val requester: PushPermissionRequester = XxPushPermissionRequester(activity),
     private val allowGuide: Boolean = true,
     private val events: com.example.aicleanphonestorage.core.analytics.EventSink = com.example.aicleanphonestorage.core.analytics.BusinessTelemetry,
+    private val canRun: () -> Boolean = { true },
 ) {
     init {
         activity.supportFragmentManager.setFragmentResultListener(
@@ -32,6 +33,7 @@ internal class PushPermissionCoordinator(
     }
 
     fun onResume() {
+        if (!canRun()) return
         val granted = requester.isGranted()
         if (granted) model.telemetry.alreadyGranted(position, events)
         model.onForeground(granted, settingsPending = otherPermissionPending(),
@@ -41,7 +43,7 @@ internal class PushPermissionCoordinator(
 
     fun drain() {
         // 热启动页不运行自动授权流程；仅订阅状态不能被当成一次授权检查/默认允许。
-        if (!model.hasStarted) return
+        if (!canRun() || !model.hasStarted) return
         val manager = activity.supportFragmentManager
         if (
             !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
@@ -120,6 +122,7 @@ internal class PushPermissionCoordinator(
             position: PushPermissionPosition,
             beforeSettings: () -> Unit = {},
             allowGuide: Boolean = true,
+            canRun: () -> Boolean = { true },
         ): PushPermissionCoordinator {
             val coordinator =
                 PushPermissionCoordinator(
@@ -137,6 +140,7 @@ internal class PushPermissionCoordinator(
                         )
                     },
                     allowGuide = allowGuide,
+                    canRun = canRun,
                 )
             permissions.register(
                 SETTINGS_ROUTE,

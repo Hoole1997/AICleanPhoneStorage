@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -30,6 +31,7 @@ import org.junit.runner.RunWith
 /** 假广告仅存在测试中，用于检查容器显隐/占位/生命周期；不请求或点击真实广告。 */
 @RunWith(AndroidJUnit4::class)
 class NativeAdDeviceTest {
+    @get:org.junit.Rule val noHotStartAds = com.example.aicleanphonestorage.testing.NoHotStartAdsRule()
     private val instrumentation
         get() = InstrumentationRegistry.getInstrumentation()
 
@@ -119,6 +121,91 @@ class NativeAdDeviceTest {
     }
 
     @Test
+    fun homeScrollReusesTheAdAndOnlyReleasesOnPageDestroy() {
+        lateinit var slot: ViewGroup
+        lateinit var binding: ScreenHomeBinding
+        lateinit var ad: View
+        var requests = 0
+        ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                binding = ScreenHomeBinding.inflate(activity.layoutInflater)
+                slot = activity.layoutInflater.inflate(R.layout.view_native_ad_slot, binding.homeContent, false) as ViewGroup
+                activity.setContentView(FrameLayout(activity).apply {
+                    val viewportHeight = (420 * resources.displayMetrics.density).toInt()
+                    addView(binding.root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, viewportHeight))
+                })
+                binding.homeList.setItemViewCacheSize(0)
+                val renderer = HomeRenderer(binding, HomeUiActions.None, slot)
+                NativeAdCoordinator(activity, slot, NativeAdPlacements.HOME, retainResultOnDetach = true) { _, container, complete ->
+                    requests++
+                    fill(container)
+                    container.visibility = View.VISIBLE
+                    complete(true)
+                    Job().apply { complete() }
+                }
+                renderer.render(HomeUiState.Loading, HomePreviewSupport.content("initial"))
+                binding.homeList.scrollToPosition(2)
+            }
+            awaitHomeSlot(scenario) { slot.isAttachedToWindow && slot.isShown && requests > 0 }
+            scenario.onActivity {
+                assertEquals(1, requests)
+                ad = slot.getChildAt(0)
+                binding.homeList.scrollToPosition(requireNotNull(binding.homeList.adapter).itemCount - 1)
+            }
+            awaitHomeSlot(scenario) { !slot.isAttachedToWindow }
+            scenario.onActivity {
+                assertSame(ad, slot.getChildAt(0))
+                binding.homeList.scrollToPosition(2)
+            }
+            awaitHomeSlot(scenario) { slot.isAttachedToWindow && slot.isShown }
+            scenario.onActivity {
+                assertEquals(1, requests)
+                assertSame(ad, slot.getChildAt(0))
+            }
+        }
+        assertEquals(0, slot.childCount)
+    }
+
+    @Test
+    fun homeScrollRetriesPendingButKeepsTheNoFillResult() {
+        ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
+            val jobs = mutableListOf<CompletableJob>()
+            val callbacks = mutableListOf<(Boolean) -> Unit>()
+            lateinit var frame: FrameLayout
+            lateinit var slot: ViewGroup
+            scenario.onActivity { activity ->
+                frame = FrameLayout(activity)
+                slot = activity.layoutInflater.inflate(R.layout.view_native_ad_slot, frame, false) as ViewGroup
+                frame.addView(slot)
+                activity.setContentView(frame)
+                NativeAdCoordinator(activity, slot, NativeAdPlacements.HOME, retainResultOnDetach = true) { _, _, complete ->
+                    callbacks += complete
+                    Job().also { jobs += it }
+                }
+            }
+            awaitHomeSlot(scenario) { jobs.size == 1 }
+            scenario.onActivity {
+                frame.removeView(slot)
+                assertTrue(jobs.first().isCancelled)
+                frame.addView(slot)
+                assertEquals(2, jobs.size)
+                // 旧请求的迟到回调不能把当前等待误标为已完成。
+                callbacks.first()(true)
+                frame.removeView(slot)
+                assertTrue(jobs[1].isCancelled)
+                frame.addView(slot)
+                assertEquals(3, jobs.size)
+                callbacks.last()(false)
+                jobs.last().complete()
+                frame.removeView(slot)
+                frame.addView(slot)
+                assertEquals(3, jobs.size)
+                assertEquals(View.GONE, slot.visibility)
+            }
+        }
+    }
+
+    @Test
     fun featureAndResultLayoutsCollapseEmptySlotAndKeepActionsAccessible() {
         val layouts =
             listOf(
@@ -192,8 +279,9 @@ class NativeAdDeviceTest {
             val renderer = HomeRenderer(binding, HomeUiActions.None, slot)
             renderer.render(HomeUiState.Loading, HomePreviewSupport.content("initial"))
             measure(binding.root, 375, 1200, themed.resources.displayMetrics.density)
-            assertEquals(11, binding.homeList.adapter!!.itemCount)
-            assertEquals(HomeListAdapter.NATIVE, binding.homeList.adapter!!.getItemViewType(2))
+            val adapter = requireNotNull(binding.homeList.adapter)
+            val nativeRows = (0 until adapter.itemCount).filter { adapter.getItemViewType(it) == HomeListAdapter.NATIVE }
+            assertEquals(listOf(2), nativeRows)
             assertEquals(View.GONE, slot.visibility)
             fill(slot)
             slot.visibility = View.VISIBLE
@@ -215,6 +303,17 @@ class NativeAdDeviceTest {
             renderer.dispose()
         }
         save(bitmap!!, "home_native_test")
+    }
+
+    private fun awaitHomeSlot(scenario: ActivityScenario<AboutActivity>, check: () -> Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        var matched = false
+        do {
+            scenario.onActivity { matched = check() }
+            if (matched) return
+            SystemClock.sleep(25)
+        } while (SystemClock.uptimeMillis() < deadline)
+        fail("Home native slot did not reach the expected state")
     }
 
     private fun themed(width: Int, height: Int) =

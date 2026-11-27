@@ -20,7 +20,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.aicleanphonestorage.R
 import com.example.aicleanphonestorage.app.CleanApplication
 import com.example.aicleanphonestorage.app.ad.HotStartAdLog
-import com.android.common.bill.ads.util.GoogleMobileAdsConsentManager
+import com.example.aicleanphonestorage.app.ad.AdSdkInitializer
+import com.example.aicleanphonestorage.app.ad.ReMaxConsent
 import com.example.aicleanphonestorage.core.permissions.PermissionCoordinator
 import com.example.aicleanphonestorage.core.permissions.PermissionFlowViewModel
 import com.example.aicleanphonestorage.databinding.ScreenStartupBinding
@@ -31,6 +32,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import net.corekit.core.utils.ConfigRemoteManager
@@ -52,7 +56,9 @@ class StartupActivity : AppCompatActivity() {
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { true }
                     }
-                }, resolveRetention = { app.container.uninstallRetention.checkNow() }, prepare = { app.languages.ready.await() })
+                }, resolveRetention = { app.container.uninstallRetention.checkNow() },
+                    prepareColdAds = { awaitForeground -> AdSdkInitializer.prepareColdStartup(app, awaitForeground) },
+                    prepare = { app.languages.ready.await() })
             }
         }
     }
@@ -74,6 +80,7 @@ class StartupActivity : AppCompatActivity() {
     private lateinit var renderer: StartupRenderer
     private lateinit var ads: StartupAdCoordinator
     private var consentStarted = false
+    private val windowFocused = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -115,7 +122,7 @@ class StartupActivity : AppCompatActivity() {
         val app = application as CleanApplication
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                com.example.aicleanphonestorage.app.ad.AdSdkInitializer.groupingConfigReady.collect { revision ->
+                AdSdkInitializer.groupingConfigReady.collect { revision ->
                     if (revision > 0) try {
                         app.container.groupingReporter.reportCurrent()
                     } catch (cancelled: CancellationException) { throw cancelled }
@@ -132,24 +139,21 @@ class StartupActivity : AppCompatActivity() {
                 permissions,
                 position = com.example.aicleanphonestorage.feature.push.PushPermissionPosition.SPLASH,
                 allowGuide = false,
+                canRun = ::canRequestNotificationPermission,
             )
         ads = StartupAdCoordinator(this, binding.root, model)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 pushPermissionModel.state.collect { state ->
-                    if (state.completed) model.permissionFinished()
+                    if (state.completed && model.state.value.startupRequestsStarted) model.permissionFinished()
                 }
             }
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 model.state.collect { state ->
-                    if (!model.entry().hotStart && state.prepared && !pushPermissionModel.state.value.completed)
-                        pushPermission.onResume()
-                    gatherConsentIfReady()
                     renderer.render(state)
-                    if (state.consumed && !isFinishing) finish()
-                    proceedIfReady()
+                    if (state.consumed && !isFinishing) finish() else advanceStartup()
                 }
             }
         }
@@ -195,22 +199,44 @@ class StartupActivity : AppCompatActivity() {
         else StartupNavigation.openHome(this, entry, animate = renderer.transitionsEnabled)
     }
 
+    private fun advanceStartup() {
+        gatherConsentIfReady()
+        if (::pushPermission.isInitialized && canRequestNotificationPermission() && !model.state.value.permissionCompleted) {
+            // 兼容活动重建时已保存的授权结果。请求和排队的恢复都使用同一前置条件。
+            if (pushPermissionModel.state.value.completed) model.permissionFinished()
+            else {
+                pushPermission.onResume()
+                pushPermission.drain()
+            }
+        }
+        proceedIfReady()
+    }
+
+    private fun canRequestNotificationPermission(): Boolean =
+        !model.entry().hotStart && model.state.value.startupRequestsStarted && !model.state.value.consumed &&
+            !isFinishing && !isDestroyed && hasWindowFocus() &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
     /**
-     * 保留原通知权限顺序，结束后在前台 Activity 调用 SDK；失焦可能来自 consent 弹层，不能因此重启协程。
-     * ViewModel 仅保留本次调用完成标志，配置重建不重复已完成调用；未完成的旧 Activity 随生命周期取消。
+     * UMP 检查发出即并行安排广告与通知权限，可能需要用户操作的两张表单错开。
      */
     private fun gatherConsentIfReady() {
         val state = model.state.value
         if (consentStarted || state.consentCompleted || state.consumed || !state.prepared ||
-            !state.permissionCompleted || isFinishing || isDestroyed || !hasWindowFocus() ||
+            isFinishing || isDestroyed || !hasWindowFocus() ||
             !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         consentStarted = true
         lifecycleScope.launch {
             Log.d("CleanAds", "Startup consent: started")
             val consentReady = try {
-                val consent = GoogleMobileAdsConsentManager.getInstance(applicationContext)
-                // 仅限制表单出现前的准备。返回值描述流程是否完成，不代表用户同意。
-                consent.gatherStartupConsent(this@StartupActivity, CONSENT_PREPARATION_TIMEOUT_MS)
+                if (model.entry().hotStart) ReMaxConsent.canRequestAds(this@StartupActivity)
+                else ReMaxConsent.request(
+                    this@StartupActivity,
+                    CONSENT_PREPARATION_TIMEOUT_MS,
+                    onCheckStarted = model::consentCheckStarted,
+                    onEligibilityChanged = model::consentEligibilityChanged,
+                    awaitFormWindow = ::awaitConsentFormWindow,
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -219,31 +245,33 @@ class StartupActivity : AppCompatActivity() {
             }
             currentCoroutineContext().ensureActive()
             if (!isFinishing && !isDestroyed) {
-                if (!consentReady) model.skipAd()
                 Log.d("CleanAds", "Startup consent: ready=$consentReady")
-                model.consentFinished()
+                if (!consentReady || model.entry().hotStart) AdSdkInitializer.onStartupConsentResolved(consentReady)
+                model.consentFinished(allowAds = consentReady)
             }
         }
     }
 
+    private suspend fun awaitConsentFormWindow(): Boolean {
+        combine(model.state, lifecycle.currentStateFlow, windowFocused) { state, lifecycleState, focused ->
+            state.permissionCompleted && lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && focused
+        }.first { it }
+        return !isFinishing && !isDestroyed
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        windowFocused.value = hasFocus
         if (this::renderer.isInitialized) {
             renderer.windowFocusChanged(hasFocus)
             if (this::ads.isInitialized) ads.windowFocusChanged(hasFocus)
-            if (hasFocus) {
-                gatherConsentIfReady()
-                proceedIfReady()
-            }
+            if (hasFocus) advanceStartup()
         }
     }
 
     override fun onResume() {
         super.onResume()
         renderer.start()
-        if (!model.entry().hotStart && model.state.value.prepared && !pushPermissionModel.state.value.completed)
-            pushPermission.onResume()
-        gatherConsentIfReady()
     }
 
     override fun onResumeFragments() {

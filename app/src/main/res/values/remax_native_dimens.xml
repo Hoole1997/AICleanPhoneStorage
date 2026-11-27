@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="remax_native_card_min_height">72dp</dimen>
+    <dimen name="remax_native_media_size">120dp</dimen>
+    <dimen name="remax_native_media_spacing">8dp</dimen>
+</resources>

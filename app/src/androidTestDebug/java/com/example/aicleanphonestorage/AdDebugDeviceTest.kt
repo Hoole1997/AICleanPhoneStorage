@@ -18,21 +18,20 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
-import com.android.common.bill.ads.bidding.AdSourceController
-import com.android.common.bill.ads.bidding.AdSourceController.AdSource
-import com.android.common.bill.ads.interceptor.GlobalAdSwitchInterceptor
 import com.example.aicleanphonestorage.databinding.ScreenSettingsShellBinding
 import com.example.aicleanphonestorage.databinding.ViewAdDebugBinding
 import com.example.aicleanphonestorage.databinding.ViewAdDebugPreviewBinding
 import com.example.aicleanphonestorage.feature.settings.AdDebugActivity
 import com.example.aicleanphonestorage.feature.settings.AdDebugPreviewActivity
 import com.example.aicleanphonestorage.feature.settings.SettingsActivity
+import com.example.aicleanphonestorage.feature.settings.addebug.DebugAdFormat
+import com.example.aicleanphonestorage.feature.settings.addebug.DebugAdSource
+import com.example.aicleanphonestorage.feature.settings.addebug.SdkAdDebugSettings
 import com.example.aicleanphonestorage.testing.NoHotStartAdsRule
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.switchmaterial.SwitchMaterial
 import java.io.File
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,7 +43,7 @@ import org.junit.runner.RunWith
 
 /**
  * 只控制 DEBUG 设置及离屏排版，不点击广告请求按钮，也不请求或展示真实广告。
- * SDK 同步 getter/setter 内部访问 DataStore，因此一律放在 IO；每个配置测试 finally 恢复原值。
+ * 每个测试在 finally 恢复调试控制值，共用生产的实际 ReMax 平台限制入口。
  */
 @RunWith(AndroidJUnit4::class)
 class AdDebugDeviceTest {
@@ -54,7 +53,7 @@ class AdDebugDeviceTest {
 
     @Test
     fun settingsEntryOpensToolsAndPreservesExistingSdkControlsWithoutShowingAnAd() = preservingSdkControls {
-        val configured = Controls(AdSource.MAX, false)
+        val configured = Controls(DebugAdSource.MAX, false)
         writeControls(configured)
         ActivityScenario.launch(SettingsActivity::class.java).use { settings ->
             try {
@@ -82,40 +81,40 @@ class AdDebugDeviceTest {
     }
 
     @Test
-    fun sourceAndMasterUseRealSdkPersistenceAndFormatSurvivesRecreation() = preservingSdkControls {
-        val initial = Controls(AdSource.GAM, false)
+    fun sourceMasterAndFormatSurviveActivityRecreation() = preservingSdkControls {
+        val initial = Controls(DebugAdSource.GAM, false)
         writeControls(initial)
         ActivityScenario.launch(AdDebugActivity::class.java).use { scenario ->
             awaitControls(scenario, initial)
-            scenario.onActivity { it.findViewById<Spinner>(R.id.ad_debug_source).setSelection(5) }
-            awaitControls(scenario, Controls(AdSource.MAX, false))
-            assertEquals(AdSource.MAX, readControls().source)
+            scenario.onActivity { it.findViewById<Spinner>(R.id.ad_debug_source).setSelection(DebugAdSource.MAX.ordinal) }
+            awaitControls(scenario, Controls(DebugAdSource.MAX, false))
+            assertEquals(DebugAdSource.MAX, readControls().source)
 
             scenario.onActivity { it.findViewById<SwitchMaterial>(R.id.ad_debug_global_enabled).isChecked = true }
-            awaitControls(scenario, Controls(AdSource.MAX, true))
-            scenario.onActivity { it.findViewById<Spinner>(R.id.ad_debug_format).setSelection(5) }
-            waitUntil("Banner selection did not settle") {
+            awaitControls(scenario, Controls(DebugAdSource.MAX, true))
+            scenario.onActivity { it.findViewById<Spinner>(R.id.ad_debug_format).setSelection(DebugAdFormat.NATIVE.ordinal) }
+            waitUntil("Native selection did not settle") {
                 var selected = false
                 scenario.onActivity {
-                    selected = it.findViewById<Spinner>(R.id.ad_debug_format).selectedItemPosition == 5 &&
+                    selected = it.findViewById<Spinner>(R.id.ad_debug_format).selectedItemPosition == DebugAdFormat.NATIVE.ordinal &&
                         it.findViewById<Spinner>(R.id.ad_debug_format).isEnabled
                 }
                 selected
             }
 
             scenario.recreate()
-            awaitControls(scenario, Controls(AdSource.MAX, true))
+            awaitControls(scenario, Controls(DebugAdSource.MAX, true))
             scenario.onActivity { activity ->
-                assertEquals(5, activity.findViewById<Spinner>(R.id.ad_debug_format).selectedItemPosition)
+                assertEquals(DebugAdFormat.NATIVE.ordinal, activity.findViewById<Spinner>(R.id.ad_debug_format).selectedItemPosition)
                 assertNoRequestOrPreview(activity)
             }
-            screenshot("saved_max_banner_after_recreation")
+            screenshot("saved_max_native_after_recreation")
 
             scenario.onActivity { it.findViewById<View>(R.id.ad_debug_reset).performClick() }
-            awaitControls(scenario, Controls(AdSource.BIDDING, true))
-            assertEquals(Controls(AdSource.BIDDING, true), readControls())
+            awaitControls(scenario, Controls(DebugAdSource.BIDDING, true))
+            assertEquals(Controls(DebugAdSource.BIDDING, true), readControls())
             scenario.onActivity { activity ->
-                assertEquals(5, activity.findViewById<Spinner>(R.id.ad_debug_format).selectedItemPosition)
+                assertEquals(DebugAdFormat.NATIVE.ordinal, activity.findViewById<Spinner>(R.id.ad_debug_format).selectedItemPosition)
                 assertEquals(
                     activity.getString(R.string.ad_debug_state_restored),
                     activity.findViewById<TextView>(R.id.ad_debug_result).text.toString(),
@@ -128,7 +127,7 @@ class AdDebugDeviceTest {
 
     @Test
     fun globalOffKeepsShowDisabledAcrossRefreshAndRecreationWithoutOpeningPreview() = preservingSdkControls {
-        val disabled = Controls(AdSource.ADMOB, false)
+        val disabled = Controls(DebugAdSource.ADMOB, false)
         writeControls(disabled)
         ActivityScenario.launch(AdDebugActivity::class.java).use { scenario ->
             awaitControls(scenario, disabled)
@@ -173,9 +172,9 @@ class AdDebugDeviceTest {
                 ).apply { setDropDownViewResource(R.layout.debug_ad_spinner_dropdown_item) }
                 tools.adDebugFormat.adapter = ArrayAdapter(
                     themed, R.layout.debug_ad_spinner_item,
-                    listOf(themed.getString(R.string.ad_debug_format_full_screen_native)),
+                    listOf(themed.getString(R.string.ad_debug_format_interstitial)),
                 ).apply { setDropDownViewResource(R.layout.debug_ad_spinner_dropdown_item) }
-                tools.adDebugDiagnostics.text = "SDK initialization=READY\nGlobal ads enabled=false\nSource=MAX"
+                tools.adDebugDiagnostics.text = "SDK: READY\nDebug ads enabled=false\nSource=MAX"
                 measureScreen(shell.root)
                 assertEquals("$tag: only the shared settings scroll container is allowed", 1,
                     descendants(shell.root).count { it is NestedScrollView })
@@ -203,16 +202,16 @@ class AdDebugDeviceTest {
         }
     }
 
-    private data class Controls(val source: AdSource, val enabled: Boolean)
+    private data class Controls(val source: DebugAdSource, val enabled: Boolean)
 
-    private fun readControls(): Controls = runBlocking(Dispatchers.IO) {
-        Controls(AdSourceController.getCurrentSource(), GlobalAdSwitchInterceptor.isGlobalAdEnabled())
+    private fun readControls(): Controls = runBlocking {
+        val current = SdkAdDebugSettings.readControls()
+        Controls(current.source, current.globalEnabled)
     }
 
-    private fun writeControls(controls: Controls) = runBlocking(Dispatchers.IO) {
-        AdSourceController.setCurrentSource(controls.source)
-        if (controls.enabled) GlobalAdSwitchInterceptor.enableGlobalAd()
-        else GlobalAdSwitchInterceptor.disableGlobalAd()
+    private fun writeControls(controls: Controls) = runBlocking {
+        SdkAdDebugSettings.setSource(controls.source)
+        SdkAdDebugSettings.setGlobalEnabled(controls.enabled)
     }
 
     private fun preservingSdkControls(block: () -> Unit) {
@@ -220,7 +219,7 @@ class AdDebugDeviceTest {
         try {
             block()
         } finally {
-            // 先关闭页面及其观察，再恢复测试真正修改的两个 SDK 持久参数。
+            // 先关闭页面及其观察，再恢复测试修改过的两个进程级调试控制。
             finishTools()
             writeControls(original)
             assertEquals("SDK controls must be restored even if a UI assertion fails", original, readControls())

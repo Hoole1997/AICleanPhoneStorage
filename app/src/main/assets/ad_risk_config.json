@@ -1,0 +1,24 @@
+{
+  "behavior_mode": 2,
+  "mistake_click_time": 20,
+  "mistake_click_count": 2,
+  "restrict_interval": 1800,
+  "close_click_count": 3,
+  "close_activity_class_names": [],
+  "limits": {
+    "app_open": { "request_limit": 0, "show_limit": 0, "click_limit": 0, "fill_fail_limit": 0 },
+    "interstitial": { "request_limit": 0, "show_limit": 0, "click_limit": 0, "fill_fail_limit": 0 },
+    "native": { "request_limit": 0, "show_limit": 0, "click_limit": 0, "fill_fail_limit": 0 },
+    "banner": { "request_limit": 0, "show_limit": 0, "click_limit": 0, "fill_fail_limit": 0 },
+    "rewarded": { "request_limit": 0, "show_limit": 0, "click_limit": 0, "fill_fail_limit": 0 }
+  },
+  "vpn_ad_config": -1,
+  "dns_ad_config": -1,
+  "ip_ad_config": -1,
+  "simulator_ad_config": -1,
+  "adb_ad_config": -1,
+  "sim_ad_config": -1,
+  "no_gp_ad_config": -1,
+  "sys_9_low_ad_config": -1,
+  "play_ad_config": -1
+}

@@ -10,16 +10,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
-import com.android.common.bill.ads.bidding.AdSourceController
-import com.android.common.bill.ads.bidding.AdSourceController.AdSource
-import com.android.common.bill.ads.interceptor.GlobalAdSwitchInterceptor
 import com.example.aicleanphonestorage.app.ad.AdInitializationState
 import com.example.aicleanphonestorage.app.ad.AdSdkInitializer
+import com.example.aicleanphonestorage.app.ad.ReMaxConsent
 import com.example.aicleanphonestorage.feature.settings.AdDebugActivity
 import com.example.aicleanphonestorage.feature.settings.AdDebugPreviewActivity
+import com.example.aicleanphonestorage.feature.settings.addebug.DebugAdFormat
+import com.example.aicleanphonestorage.feature.settings.addebug.DebugAdSource
+import com.example.aicleanphonestorage.feature.settings.addebug.SdkAdDebugSettings
 import com.example.aicleanphonestorage.testing.NoHotStartAdsRule
 import java.io.File
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -38,13 +38,12 @@ class AdDebugLivePreviewTest {
 
     @Test fun adMobNativeRequestReturnsAnActualSdkOutcomeThroughThePreviewPage() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("adDebugLivePreview") == "true")
-        val original = runBlocking(Dispatchers.IO) {
-            AdSourceController.getCurrentSource() to GlobalAdSwitchInterceptor.isGlobalAdEnabled()
-        }
+        assumeTrue("Complete the app consent flow before opting into a live ad preview", ReMaxConsent.canRequestAds(context))
+        val original = runBlocking { SdkAdDebugSettings.readControls() }
         try {
-            runBlocking(Dispatchers.IO) {
-                AdSourceController.setCurrentSource(AdSource.ADMOB)
-                GlobalAdSwitchInterceptor.enableGlobalAd()
+            runBlocking {
+                SdkAdDebugSettings.setSource(DebugAdSource.ADMOB)
+                SdkAdDebugSettings.setGlobalEnabled(true)
             }
             ActivityScenario.launch(AdDebugActivity::class.java).use { scenario ->
                 val ready = runBlocking {
@@ -58,11 +57,11 @@ class AdDebugLivePreviewTest {
                     scenario.onActivity { editable = it.findViewById<Spinner>(R.id.ad_debug_format).isEnabled }
                     editable
                 }
-                scenario.onActivity { it.findViewById<Spinner>(R.id.ad_debug_format).setSelection(4) }
+                scenario.onActivity { it.findViewById<Spinner>(R.id.ad_debug_format).setSelection(DebugAdFormat.NATIVE.ordinal) }
                 waitUntil {
                     var enabled = false
                     scenario.onActivity {
-                        enabled = it.findViewById<Spinner>(R.id.ad_debug_format).selectedItemPosition == 4 &&
+                        enabled = it.findViewById<Spinner>(R.id.ad_debug_format).selectedItemPosition == DebugAdFormat.NATIVE.ordinal &&
                             it.findViewById<View>(R.id.ad_debug_show).isEnabled
                     }
                     enabled
@@ -73,12 +72,18 @@ class AdDebugLivePreviewTest {
                     instrumentation.runOnMainSync {
                         val preview = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
                             .filterIsInstance<AdDebugPreviewActivity>().firstOrNull()
-                        val value = preview?.findViewById<TextView>(R.id.ad_debug_preview_result)?.text?.toString().orEmpty()
-                        if (value.startsWith("SDK ") || value.startsWith("Preview ")) outcome = value
+                        if (preview != null) {
+                            val value = preview.findViewById<TextView>(R.id.ad_debug_preview_result).text.toString()
+                            if (value != preview.getString(R.string.ad_debug_showing)) {
+                                assertNotEquals(preview.getString(R.string.ad_debug_preview_background), value)
+                                assertNotEquals(preview.getString(R.string.ad_debug_preview_unavailable), value)
+                                assertNotEquals(preview.getString(R.string.ad_debug_preview_consent), value)
+                                outcome = value
+                            }
+                        }
                     }
                     outcome.isNotBlank()
                 }
-                assertFalse("Preview must wait for window focus before requesting", outcome.contains("not in the foreground"))
                 val folder = File(context.getExternalFilesDir(null), "ad-debug-tests").apply { mkdirs() }
                 File(folder, "live-preview-result.txt").writeText(outcome)
                 instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
@@ -104,9 +109,9 @@ class AdDebugLivePreviewTest {
                 }
             }
             instrumentation.waitForIdleSync()
-            runBlocking(Dispatchers.IO) {
-                AdSourceController.setCurrentSource(original.first)
-                if (original.second) GlobalAdSwitchInterceptor.enableGlobalAd() else GlobalAdSwitchInterceptor.disableGlobalAd()
+            runBlocking {
+                SdkAdDebugSettings.setSource(original.source)
+                SdkAdDebugSettings.setGlobalEnabled(original.globalEnabled)
             }
         }
     }
