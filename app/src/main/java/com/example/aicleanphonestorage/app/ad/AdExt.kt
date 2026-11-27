@@ -46,7 +46,7 @@ private suspend fun FragmentActivity.showNative(position: String, container: Vie
     } ?: return false
 
     currentCoroutineContext().ensureActive()
-    if (!canPresentAdIn(container) || !canRequestAdsAt(position)) return false
+    if (!canPresentAdIn(container) || !isAdSlotEnabled(position)) return false
     return slot.show(this, container, AdConfiguration.NATIVE_STYLE, object : ShowListener {
         override fun onError(reason: String) {
             // SDK 替换旧广告也会触发释放回调。容器的主动释放由页面协调器管理。
@@ -67,7 +67,7 @@ internal fun FragmentActivity.loadInterstitial(positionName: String, call: (Bool
             if (awaitAdWindow()) interstitial else null
         } ?: return@launchInterstitialRequest false
 
-        val request = FullscreenAdRequest(canPresent = { canPresentAdIn() && canRequestAdsAt(positionName) })
+        val request = FullscreenAdRequest(canPresent = { canPresentAdIn() && isAdSlotEnabled(positionName) })
         loading.request = request
         slot.awaitFullscreen(this@loadInterstitial, request, positionName)
     }
@@ -106,22 +106,19 @@ private suspend fun FragmentActivity.showSplash(
         // 冷启动优先复用预加载库存，未就绪时订阅 SDK 加载结果。
         slot.awaitPresentableInventory()
     }
-    if (!ready || !awaitAdWindow() || !canRequestAdsAt(position)) return false
+    if (!ready || !awaitAdWindow() || !isAdSlotEnabled(position)) return false
 
     return slot.awaitFullscreen(this, request, position)
 }
 
-private suspend fun FragmentActivity.awaitAds(position: String): ReMax? {
-    if (!canRequestAdsAt(position)) return null
+private suspend fun awaitAds(position: String): ReMax? {
+    if (!isAdSlotEnabled(position)) return null
     val ads = AdSdkInitializer.awaitReady() ?: return null
-    // 初始化后复核点位和广告同意。设备风控由展示流程单独等待。
-    return ads.takeIf { canRequestAdsAt(position) }
+    // 初始化后复核点位开关。设备风控由展示流程单独等待。
+    return ads.takeIf { isAdSlotEnabled(position) }
 }
 
 internal fun isAdSlotEnabled(positionName: String): Boolean {
     val config = AdSdkInitializer.ads?.config ?: return true
     return config.slots?.get(positionName) == true
 }
-
-private fun FragmentActivity.canRequestAdsAt(position: String) =
-    ReMaxConsent.canRequestAds.value && isAdSlotEnabled(position)

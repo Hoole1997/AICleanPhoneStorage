@@ -34,5 +34,4 @@
     <string name="ad_debug_sdk_show_failed">SDK reported a display failure (%1$s).</string>
     <string name="ad_debug_sdk_reward_earned">Reward earned.</string>
     <string name="ad_debug_sdk_reward_missing">Reward unavailable.</string>
-    <string name="ad_debug_preview_consent">Preview unavailable until the app can request ads.</string>
 </resources>

@@ -12,7 +12,6 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.example.aicleanphonestorage.app.ad.AdInitializationState
 import com.example.aicleanphonestorage.app.ad.AdSdkInitializer
-import com.example.aicleanphonestorage.app.ad.ReMaxConsent
 import com.example.aicleanphonestorage.feature.settings.AdDebugActivity
 import com.example.aicleanphonestorage.feature.settings.AdDebugPreviewActivity
 import com.example.aicleanphonestorage.feature.settings.addebug.DebugAdFormat
@@ -45,10 +44,6 @@ class AdDebugLivePreviewTest {
                 SdkAdDebugSettings.setGlobalEnabled(true)
             }
             ActivityScenario.launch(AdDebugActivity::class.java).use { scenario ->
-                val allowed = runBlocking {
-                    kotlinx.coroutines.withTimeoutOrNull(20_000L) { ReMaxConsent.canRequestAds.first { it } }
-                }
-                assumeTrue("Live ad preview requires UMP eligibility", allowed == true)
                 val ready = runBlocking {
                     withTimeout(60_000L) { AdSdkInitializer.state.first {
                         it == AdInitializationState.READY || it == AdInitializationState.FAILED
@@ -80,7 +75,6 @@ class AdDebugLivePreviewTest {
                             if (value != preview.getString(R.string.ad_debug_showing)) {
                                 assertNotEquals(preview.getString(R.string.ad_debug_preview_background), value)
                                 assertNotEquals(preview.getString(R.string.ad_debug_preview_unavailable), value)
-                                assertNotEquals(preview.getString(R.string.ad_debug_preview_consent), value)
                                 outcome = value
                             }
                         }

@@ -33,5 +33,4 @@
     <string name="ad_debug_sdk_show_failed">SDK 返回展示失败（%1$s）。</string>
     <string name="ad_debug_sdk_reward_earned">已获得奖励。</string>
     <string name="ad_debug_sdk_reward_missing">未获得奖励。</string>
-    <string name="ad_debug_preview_consent">应用当前无法请求广告，预览暂不可用。</string>
 </resources>

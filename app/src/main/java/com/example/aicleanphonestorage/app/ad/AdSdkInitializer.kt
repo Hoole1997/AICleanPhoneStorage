@@ -141,27 +141,22 @@ internal object AdSdkInitializer {
         scope.launch {
             ProcessLifecycleOwner.get().lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 // 远程配置晚于初始化时，重新评估各类型的可用单元。回前台沿用已请求的库存。
-                combine(ReMaxConsent.canRequestAds, appliedConfig) { allowed, _ -> allowed }.collectLatest { allowed ->
-                    if (!allowed) return@collectLatest
+                appliedConfig.collectLatest {
                     // 让启动页先处理已就绪状态，再调度 SDK 自己的异步库存加载。
                     yield()
-                    currentCoroutineContext().ensureActive()
-                    if (!ReMaxConsent.canRequestAds.value) return@collectLatest
                     requestWarmup(sdk)
                 }
             }
         }
     }
 
-    /** UMP 当前资格允许时提交各类型预请求。开屏展示阶段观察已有库存。 */
+    /** 前台启动时提交各类型预请求。开屏展示阶段观察已有库存。 */
     suspend fun prepareColdStartup(awaitForeground: suspend () -> Unit): Boolean {
-        if (!ReMaxConsent.canRequestAds.value) return false
         val sdk = awaitReady() ?: return false
         // 全新安装可能先拿到本地默认配置。给首份远端配置机会，缺省点位仍关闭。
         if (sdk.config.slots == null) appliedConfig.first { it > 0 }
         awaitForeground()
         currentCoroutineContext().ensureActive()
-        if (!ReMaxConsent.canRequestAds.value) return false
 
         val submitted = requestWarmup(sdk)
         if (!isAdSlotEnabled("splash")) return false

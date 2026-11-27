@@ -7,7 +7,6 @@ import androidx.fragment.app.FragmentActivity
 import com.example.aicleanphonestorage.R
 import com.example.aicleanphonestorage.app.ad.AdConfiguration
 import com.example.aicleanphonestorage.app.ad.AdSdkInitializer
-import com.example.aicleanphonestorage.app.ad.ReMaxConsent
 import com.example.aicleanphonestorage.app.ad.awaitCompletion
 import com.example.aicleanphonestorage.app.ad.awaitPresentableInventory
 import com.example.aicleanphonestorage.app.ad.canPresentAdIn
@@ -27,8 +26,6 @@ internal class SdkDebugAdPresenter {
         container: ViewGroup,
         format: DebugAdFormat,
     ): String = withContext(Dispatchers.Main.immediate) {
-        // 预览沿用真实广告同意状态，调试控制不能绕过下游平台要求。
-        if (!ReMaxConsent.canRequestAds.value) return@withContext activity.getString(R.string.ad_debug_preview_consent)
         if (!activity.canPresentAdIn()) return@withContext activity.getString(R.string.ad_debug_preview_background)
 
         val ads = AdSdkInitializer.ads
@@ -45,7 +42,6 @@ internal class SdkDebugAdPresenter {
             }
             // 加载监听只负责库存；展示前重新核对宿主可见性，防止失焦或返回后迟到展示。
             if (!activity.canPresentAdIn()) return@withContext activity.getString(R.string.ad_debug_preview_background)
-            if (!ReMaxConsent.canRequestAds.value) return@withContext activity.getString(R.string.ad_debug_preview_consent)
 
             if (format == DebugAdFormat.NATIVE) {
                 val result = slot.show(activity, container, AdConfiguration.NATIVE_STYLE)
