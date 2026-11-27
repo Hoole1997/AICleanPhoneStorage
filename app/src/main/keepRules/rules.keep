@@ -6,9 +6,15 @@
 # 当前 Manifest 入口也由 AAPT 保留，此规则明确记录业务代码额外依赖的类名契约。
 -keepnames class com.example.aicleanphonestorage.** extends android.app.Activity
 
+# Moloco 的指标库使用 Room 按类名创建生成的实现，保留其反射入口。
+-keep class com.moloco.sdk.acm.db.MetricsDb_Impl {
+    public <init>();
+}
+
 # 其余入口的规则归属（详见 docs/r8-audit.md）：
 # - Manifest 组件、XML 自定义 View 构造函数：AGP/AAPT 自动生成。
-# - Fragment、ViewModel 反射构造、WorkManager：对应 AndroidX consumer rules。
+# - Fragment、ViewModel 反射构造：对应 AndroidX consumer rules。
+# - WorkManager 数据库、输入合并器及业务 Worker：notification 模块的 consumer rules。
 # - ViewBinding、显式构造的 ViewModel.Factory、广告 renderer 回调：静态调用可追踪。
 # - Gson 模型：notification / metrics 各自导出 consumer-rules.pro。
 # - 广告、Glide、Firebase、Adjust、ThinkingData：使用实际解析依赖自带的规则。

@@ -46,6 +46,17 @@
     @com.google.gson.annotations.SerializedName <fields>;
 }
 
+# Room 和 WorkManager 按类名反射创建这三个类。显式保留无参构造供 R8 full mode 使用。
+-keep class androidx.work.impl.WorkDatabase_Impl {
+    public <init>();
+}
+-keep class androidx.work.OverwritingInputMerger {
+    public <init>();
+}
+-keep class androidx.work.ArrayCreatingInputMerger {
+    public <init>();
+}
+
 # WorkManager 会把 Worker 类名持久化，随后通过 (Context, WorkerParameters) 创建。
 # 只固定本模块的入口和该构造函数；保留旧名字也兼容已入库的任务。
 -keep,allowoptimization class io.docview.push.worker.KeepAliveWorker {
