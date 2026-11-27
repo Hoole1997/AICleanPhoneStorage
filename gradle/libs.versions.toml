@@ -21,7 +21,7 @@ exif = "1.4.2"
 
 firebaseBom = "34.18.0"
 googleServices = "4.5.0"
-remax = "1.0.0-alpha03"
+remax = "1.0.0-alpha04"
 
 xxpermissions = "28.3"
 deviceCompat = "2.6"
