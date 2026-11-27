@@ -1,15 +1,12 @@
 package com.example.aicleanphonestorage.feature.filecleaner.ui
 
-import com.example.aicleanphonestorage.app.ad.InterstitialActions
+import com.example.aicleanphonestorage.app.ad.HomeEntryInterstitials
 import com.example.aicleanphonestorage.app.ad.InterstitialPlacements
 import com.example.aicleanphonestorage.feature.filecleaner.data.CleanupFeature
 import android.content.Intent
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.launch
 import com.example.aicleanphonestorage.R
 import com.example.aicleanphonestorage.core.permissions.*
 import com.example.aicleanphonestorage.core.ui.loading.*
@@ -20,7 +17,7 @@ internal class CleanupEntryCoordinator(
     private val activity: AppCompatActivity,
     private val model: CleanupEntryViewModel,
     private val permissions: PermissionCoordinator,
-    private val ads: InterstitialActions = InterstitialActions(activity),
+    private val ads: HomeEntryInterstitials,
     private val decorateIntent: (CleanupFeature, Intent) -> Unit = { _, _ -> },
     // 功能页真正打开后回调（首页据此隐藏当日入口角标）；授权拒绝、取消或失败均不回调。
     private val onOpened: (CleanupFeature) -> Unit = {},
@@ -57,15 +54,6 @@ internal class CleanupEntryCoordinator(
             if (result.getString("action") == "positive" && failed != null)
                 model.begin(failed.feature)
             else model.cancel()
-        }
-        // Ready 可能在首页退出广告占用期间到达；等待队列释放后主动续接，不能只等扫描状态再次变化。
-        // 观察只在页面 RESUMED 时运行，后台不跳页；恢复时重放当前占用状态，不轮询或额外请求广告。
-        activity.lifecycleScope.launch {
-            activity.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                ads.busyChanges.collect { busy ->
-                    if (!busy && model.state.value is CleanupEntryState.Ready) render(model.state.value)
-                }
-            }
         }
     }
 
@@ -130,11 +118,13 @@ internal class CleanupEntryCoordinator(
                 )
                 .showNow(manager, CleanupMessageDialog.TAG)
         if (state is CleanupEntryState.Ready) {
-            if (ads.busy) return
-            // 消费成功结果后仅保留索引 ID；SDK 关闭/失败后由当前 Activity 续接导航。
-            val handle = model.consume() ?: return
-            val slot = InterstitialPlacements.scan(handle.feature)
-            ads.run(slot, slot, handle.id)
+            val feature = state.handle.feature
+            val scanId = state.handle.id
+            ads.enqueue(InterstitialPlacements.scan(feature)) {
+                // 等焦点期间可能已开始新扫描；旧广告位只能消费原来的结果。
+                val ready = model.state.value as? CleanupEntryState.Ready ?: return@enqueue null
+                if (ready.handle.id == scanId && ready.handle.feature == feature) model.consume()?.id else null
+            }
         }
     }
 

@@ -207,20 +207,20 @@ class StartupActivity : AppCompatActivity() {
         consentStarted = true
         lifecycleScope.launch {
             Log.d("CleanAds", "Startup consent: started")
-            try {
+            val consentReady = try {
                 val consent = GoogleMobileAdsConsentManager.getInstance(applicationContext)
-                // 用户要求只等待挂起调用，不读取或根据 allowed 改变广告流程。
-                consent.gatherConsent(this@StartupActivity)
+                // 仅限制表单出现前的准备。返回值描述流程是否完成，不代表用户同意。
+                consent.gatherStartupConsent(this@StartupActivity, CONSENT_PREPARATION_TIMEOUT_MS)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                // SDK 异常结束仍继续既有启动流程；取消不放行，且不将异常或返回值当作用户已同意。
                 Log.w("CleanAds", "Startup consent invocation failed", error)
+                false
             }
-            // 当前 SDK 会捕获内部 CancellationException；销毁后的迟到返回仍须尊重宿主协程取消。
             currentCoroutineContext().ensureActive()
             if (!isFinishing && !isDestroyed) {
-                Log.d("CleanAds", "Startup consent: completed")
+                if (!consentReady) model.skipAd()
+                Log.d("CleanAds", "Startup consent: ready=$consentReady")
                 model.consentFinished()
             }
         }
@@ -259,5 +259,9 @@ class StartupActivity : AppCompatActivity() {
     override fun onDestroy() {
         renderer.dispose()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val CONSENT_PREPARATION_TIMEOUT_MS = 4_000L
     }
 }

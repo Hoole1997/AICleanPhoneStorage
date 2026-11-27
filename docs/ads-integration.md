@@ -2,7 +2,7 @@
 
 来源：`/Users/apple/Documents/StreetHtml` 的 `com.example.lcb.app.ad`。迁入代码位于 `com.example.aicleanphonestorage.app.ad`，由 `CleanApplication.onCreate` 调用 `AdSdkInitializer.initialize`。
 
-- 固定依赖 `com.github.toukaremax:core:1.0.15`、`com.github.toukaremax:bill:1.0.51`。
+- Core `1.0.15` 和 ad-risk `1.0.8` 从 GitHub Packages 获取。Bill 直接加载仓库内的 `app/libs/bill-support_risk_1.0.23.aar`，SHA-256 为 `0395f7b68e6fd3da77749fa5003e014580280275beac2c40526260b7ae4d41cb`。广告平台与适配器的依赖范围、版本和排除项在 `gradle/bill-sdk.gradle.kts` 声明，替换 Bill AAR 时一并更新。
 - bill 排除 `com.ironsource.sdk:mediationsdk`，保留依赖树中的 Unity Mediation 9.2.0。
 - GitHub Packages 凭据从当前 `local.properties` 的 `github.user`、`github.token` 或 CI 环境读取。凭据不提交 Git；来源实际存放位置是 StreetHtml 的 `build.config.properties`。
 - 两个 SDK 的最低 Android 版本为 API 26，app 的 minSdk 相应调整为 26，Java 编译目标为 17。

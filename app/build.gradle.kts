@@ -186,6 +186,10 @@ android {
 }
 
 apply(from = rootProject.file("gradle/product-risk-sdk.gradle.kts"))
+apply(from = rootProject.file("gradle/bill-sdk.gradle.kts"))
+
+val billAar = file("libs/bill-support_risk_1.0.23.aar")
+require(billAar.isFile) { "缺少 ${billAar.name}，请将 Bill AAR 放入 app/libs。" }
 
 dependencies {
     implementation(files("libs/cloudscan_sdk_5.0.18.20250821.aar"))
@@ -193,7 +197,7 @@ dependencies {
     implementation(libs.lottie)
 
     implementation("com.github.toukaremax:core:1.0.15")
-    implementation("com.github.toukaremax:bill:support_risk_1.0.14")
+    implementation(files(billAar))
     implementation("com.github.toukaremax:ad-risk:1.0.8")
     implementation("com.google.code.gson:gson:2.13.1")
     implementation("androidx.localbroadcastmanager:localbroadcastmanager:1.0.0")

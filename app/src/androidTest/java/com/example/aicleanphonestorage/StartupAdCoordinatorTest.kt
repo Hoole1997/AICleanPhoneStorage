@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.android.common.bill.ads.ext.AppOpenRequest
 import com.example.aicleanphonestorage.databinding.ScreenStartupBinding
 import com.example.aicleanphonestorage.feature.settings.AboutActivity
 import com.example.aicleanphonestorage.feature.startup.*
@@ -23,19 +24,26 @@ import org.junit.runner.RunWith
 class StartupAdCoordinatorTest {
     @get:org.junit.Rule val noHotStartAds = com.example.aicleanphonestorage.testing.NoHotStartAdsRule()
 
-    @Test fun offlineDeadlineCancelsRequestBeforeReleasingRouteAndLateCallbackIsIgnored() {
+    @Test fun offlineDeadlineCancelsRequestBeforeReleasingRouteAndLateCallbackIsIgnored() =
+        verifyDeadline(StartupNetworkState.OFFLINE, StartupAdWaitEnd.OFFLINE)
+
+    @Test fun onlineDeadlineCancelsRequestBeforeReleasingRouteAndLateCallbackIsIgnored() =
+        verifyDeadline(StartupNetworkState.ONLINE, StartupAdWaitEnd.TIME_LIMIT, adWaitMillis = 500L)
+
+    private fun verifyDeadline(network: StartupNetworkState, reason: StartupAdWaitEnd, adWaitMillis: Long = 10_000L) {
         ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
             lateinit var host: Host
             lateinit var complete: (Boolean) -> Unit
-            lateinit var loaded: (Boolean) -> Unit
+            lateinit var gate: AppOpenRequest
             var cancelled = 0
             scenario.onActivity { activity ->
-                host = bind(activity, network = kotlinx.coroutines.flow.MutableStateFlow(StartupNetworkState.OFFLINE),
-                    onRequestLoaded = { loaded = it },
+                host = bind(activity, network = kotlinx.coroutines.flow.MutableStateFlow(network), adWaitMillis = adWaitMillis,
+                    onRequestGate = { gate = it },
                     cancel = {
                         cancelled++
-                        try { loaded(true); fail("Expired request reached ad display") }
-                        catch (_: kotlinx.coroutines.CancellationException) { }
+                        assertFalse("The SDK submission gate must already be cancelled", gate.cancelBeforeShow())
+                        assertFalse(gate.isSubmitted)
+                        assertEquals(reason, host.model.state.value.adWaitDeadline?.reason)
                         complete(false)
                         assertFalse(host.model.state.value.ready)
                     }) { _, callback -> complete = callback }
@@ -73,15 +81,16 @@ class StartupAdCoordinatorTest {
         waitUntil { subscriptions.get() == 0 }
     }
     @Test
-    fun failedAdCallbackReleasesStartupAndBackgroundStopsLoopWithoutRequestingAgain() {
+    fun backgroundCancelsPendingAdAndLateCallbackCannotRequestAgain() {
         ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
             lateinit var host: Host
             lateinit var complete: (Boolean) -> Unit
+            lateinit var gate: AppOpenRequest
             var requests = 0
             scenario.moveToState(Lifecycle.State.CREATED)
             scenario.onActivity { activity ->
                 host =
-                    bind(activity) { position, call ->
+                    bind(activity, onRequestGate = { gate = it }) { position, call ->
                         assertEquals("splash", position)
                         assertTrue(
                             activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -111,6 +120,9 @@ class StartupAdCoordinatorTest {
             scenario.onActivity {
                 assertEquals(View.INVISIBLE, host.binding.startupProgress.visibility)
                 assertEquals(View.VISIBLE, host.binding.startupProgressStatic.visibility)
+                assertFalse(gate.isSubmitted)
+                assertFalse(gate.cancelBeforeShow())
+                assertTrue(host.model.state.value.adCompleted)
                 complete(false)
                 complete(true)
                 assertTrue(host.model.state.value.adCompleted)
@@ -130,15 +142,16 @@ class StartupAdCoordinatorTest {
     }
 
     @Test
-    fun rotationKeepsPendingRequestAndCallbackUsesLatestNotification() {
+    fun recreationCancelsPendingRequestAndRoutesLatestNotification() {
         ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
             lateinit var host: Host
             lateinit var originalModel: StartupViewModel
             lateinit var complete: (Boolean) -> Unit
             var requests = 0
+            var cancelled = 0
             scenario.onActivity { activity ->
                 host =
-                    bind(activity) { _, call ->
+                    bind(activity, cancel = { cancelled++ }) { _, call ->
                         requests++
                         complete = call
                     }
@@ -160,6 +173,7 @@ class StartupAdCoordinatorTest {
                 host.model.accept(StartupEntry(NotificationDestination.SCREENSHOTS))
                 host.ads.windowFocusChanged(activity.hasWindowFocus())
                 assertEquals(1, requests)
+                assertEquals(1, cancelled)
                 complete(true)
                 complete(false)
             }
@@ -269,8 +283,9 @@ class StartupAdCoordinatorTest {
         permissionsComplete: Boolean = true,
         consentComplete: Boolean = true,
         network: kotlinx.coroutines.flow.Flow<StartupNetworkState> = kotlinx.coroutines.flow.MutableStateFlow(StartupNetworkState.ONLINE),
+        adWaitMillis: Long = 10_000L,
         cancel: () -> Unit = {},
-        onRequestLoaded: ((Boolean) -> Unit) -> Unit = {},
+        onRequestGate: (AppOpenRequest) -> Unit = {},
         request: (String, (Boolean) -> Unit) -> Unit,
     ): Host {
         val model =
@@ -278,7 +293,7 @@ class StartupAdCoordinatorTest {
                 activity,
                 viewModelFactory {
                     initializer {
-                        StartupViewModel(SavedStateHandle()) {}
+                        StartupViewModel(SavedStateHandle(), adWaitMillis = adWaitMillis) {}
                             .also {
                                 if (permissionsComplete) it.permissionFinished()
                                 if (consentComplete) it.consentFinished()
@@ -300,7 +315,7 @@ class StartupAdCoordinatorTest {
         )
         activity.lifecycleScope.launch { model.state.collect(renderer::render) }
         return Host(model, StartupAdCoordinator(activity, binding.root, model,
-            request = { position, loaded, done -> onRequestLoaded(loaded); request(position, done); cancel }, network = network), binding)
+            request = { position, gate, done -> onRequestGate(gate); request(position, done); cancel }, network = network), binding)
     }
 
     private fun waitUntil(check: () -> Boolean) {

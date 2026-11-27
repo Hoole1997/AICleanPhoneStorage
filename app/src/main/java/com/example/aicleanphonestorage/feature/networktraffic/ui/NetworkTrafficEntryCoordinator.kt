@@ -1,11 +1,11 @@
 package com.example.aicleanphonestorage.feature.networktraffic.ui
 
-import com.example.aicleanphonestorage.app.ad.InterstitialActions
-import com.example.aicleanphonestorage.app.ad.InterstitialPlacements
 import android.content.Intent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import com.example.aicleanphonestorage.R
+import com.example.aicleanphonestorage.app.ad.HomeEntryInterstitials
+import com.example.aicleanphonestorage.app.ad.InterstitialPlacements
 import com.example.aicleanphonestorage.core.permissions.*
 import com.example.aicleanphonestorage.core.ui.loading.LoadingUiState
 import com.example.aicleanphonestorage.core.ui.loading.TaskLoadingDialogFragment
@@ -19,12 +19,11 @@ internal class NetworkTrafficEntryCoordinator(
     private val viewModel: NetworkTrafficViewModel,
     private val transfer: TrafficSnapshotTransfer,
     private val permissions: PermissionCoordinator,
+    private val ads: HomeEntryInterstitials,
     private val decorateIntent: (Intent) -> Unit = {},
     // 功能页真正打开后回调（首页据此隐藏当日入口角标）；授权拒绝、取消或失败均不回调。
     private val onOpened: () -> Unit = {},
 ) {
-    private val ads = InterstitialActions(activity)
-
     init {
         // 广告状态只携带 transfer 令牌，重建后仍由当前页面续接；失败也继续业务。
         ads.register(InterstitialPlacements.NETWORK_SCAN) { token ->
@@ -112,16 +111,8 @@ internal class NetworkTrafficEntryCoordinator(
             TaskLoadingDialogFragment.newInstance(loading)
                 .showNow(manager, TaskLoadingDialogFragment.TAG)
 
-        val permissionKind =
-            when {
-                state.status == TrafficStatus.NeedsAccess -> PermissionKind.USAGE
-                state.status == TrafficStatus.Ready &&
-                    state.snapshot?.mobile?.availability ==
-                        UsageAvailability.PHONE_PERMISSION_REQUIRED &&
-                    !viewModel.phonePromptHandled -> PermissionKind.PHONE
-                else -> null
-            }
-        permissions.rationale(ROUTE, permissionKind)
+        val neededPermission = permissionNeeded(state)
+        permissions.rationale(ROUTE, neededPermission)
         val failed = state.status is TrafficStatus.Failed || state.status == TrafficStatus.Paused
         val message =
             manager.findFragmentByTag(TrafficEntryDialogFragment.TAG) as? TrafficEntryDialogFragment
@@ -130,11 +121,21 @@ internal class NetworkTrafficEntryCoordinator(
             TrafficEntryDialogFragment.create(TrafficEntryDialogFragment.RETRY)
                 .showNow(manager, TrafficEntryDialogFragment.TAG)
 
-        if (state.status == TrafficStatus.Ready && permissionKind == null) {
-            if (ads.busy) return
-            val snapshot = viewModel.consumeEntrySnapshot() ?: return
-            ads.run(InterstitialPlacements.NETWORK_SCAN, InterstitialPlacements.NETWORK_SCAN, transfer.put(snapshot))
+        if (state.status == TrafficStatus.Ready && neededPermission == null) {
+            ads.enqueue(InterstitialPlacements.NETWORK_SCAN) {
+                // 排队期间流量结果可能刷新，消费前复核新结果是否需要系统授权。
+                if (permissionNeeded(viewModel.state.value) != null) return@enqueue null
+                viewModel.consumeEntrySnapshot()?.let(transfer::put)
+            }
         }
+    }
+
+    private fun permissionNeeded(state: TrafficUiState): PermissionKind? = when {
+        state.status == TrafficStatus.NeedsAccess -> PermissionKind.USAGE
+        state.status == TrafficStatus.Ready &&
+            state.snapshot?.mobile?.availability == UsageAvailability.PHONE_PERMISSION_REQUIRED &&
+            !viewModel.phonePromptHandled -> PermissionKind.PHONE
+        else -> null
     }
 
     companion object {

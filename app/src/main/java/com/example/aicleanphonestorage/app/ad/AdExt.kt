@@ -6,6 +6,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.android.common.bill.ads.AdResult
 import com.android.common.bill.ads.ext.AdShowExt
+import com.android.common.bill.ads.ext.AppOpenRequest
 import com.android.common.bill.ui.NativeAdStyleType
 import com.example.aicleanphonestorage.core.lifecycle.ForegroundTransitionGuard
 import com.example.aicleanphonestorage.app.risk.DeviceRiskRuntime
@@ -84,43 +85,33 @@ fun FragmentActivity.loadInterstitial(
     }
 }
 
-fun FragmentActivity.loadSplash(
+internal fun FragmentActivity.loadSplash(
     positionName: String,
-    condition: () -> Boolean = { true },
-    onLoaded: (Boolean) -> Unit = {},
+    request: AppOpenRequest,
     call: (Boolean) -> Unit,
 ) = lifecycleScope.launch {
-        val transition = ForegroundTransitionGuard.hold("splash:$positionName")
-        try {
-            if (!condition.invoke() || !isAdSlotEnabled(positionName)) {
-                call.invoke(false)
-                return@launch
-            }
-
-            DeviceRiskRuntime.awaitInitialDecision()
-            coroutineContext.ensureActive()
-            if (!condition.invoke() || !isAdSlotEnabled(positionName) || !canRequestAfterRiskWait()) {
-                call.invoke(false)
-                return@launch
-            }
-
-            val requestContext = coroutineContext
-            when (AdShowExt.showAppOpenAd(this@loadSplash, onLoaded = {
-                requestContext.ensureActive()
-                onLoaded(it)
-            }, position = positionName)) {
-                is AdResult.Success -> call.invoke(true)
-                is AdResult.Failure -> call.invoke(false)
+    val transition = ForegroundTransitionGuard.hold("splash:$positionName")
+    try {
+        val success = try {
+            if (!isAdSlotEnabled(positionName)) false
+            else {
+                DeviceRiskRuntime.awaitInitialDecision()
+                coroutineContext.ensureActive()
+                isAdSlotEnabled(positionName) && canRequestAfterRiskWait() &&
+                    AdShowExt.showAppOpenAd(this@loadSplash, request = request, position = positionName) is AdResult.Success
             }
         } catch (cancelled: CancellationException) {
-            // 保留 Activity 重建时的收尾回调；离线退出已先失效请求，回调不会重复跳转。
-            call.invoke(false)
+            request.cancelBeforeShow()
+            // Activity 重建或截止取消仍有收尾回调，由 ViewModel 对照原请求编号。
+            call(false)
             throw cancelled
         } catch (_: Exception) {
-            call.invoke(false)
-        } finally {
-            transition.close()
+            false
         }
+        call(success)
+    } finally {
+        transition.close()
+    }
 }
 
 /** 有期限的应用级检测等待结束后，页面可能已离开前台；此时不启动旧页面的广告。 */

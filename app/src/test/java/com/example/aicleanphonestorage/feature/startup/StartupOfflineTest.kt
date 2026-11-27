@@ -30,14 +30,15 @@ class StartupOfflineTest {
         val id = requireNotNull(vm.beginAd())
         runCurrent()
         advanceTimeBy(2_999); runCurrent()
-        assertNull(vm.state.value.offlineTimeout)
+        assertNull(vm.state.value.adWaitDeadline)
         advanceTimeBy(1); runCurrent()
-        assertEquals(id, vm.state.value.offlineTimeout)
-        assertFalse(vm.isAdRequestActive(id))
+        assertEquals(StartupAdWaitDeadline(id, StartupAdWaitEnd.OFFLINE), vm.state.value.adWaitDeadline)
+        assertFalse(vm.canPresentAd(id))
         assertNull(vm.consume())
-        vm.adFinished(id) // 迟到 SDK 回调不能抢在清理前跳转。
-        assertNull(vm.consume())
-        vm.offlineWaitReleased(id)
+        vm.adWaitReleased(id) {
+            vm.adFinished(id) // 取消可能同步收到迟到回调；先清理再导航。
+            assertNull(vm.consume())
+        }
         assertEquals(NotificationDestination.SCREENSHOTS, vm.consume()?.destination)
         vm.adFinished(id)
         assertNull(vm.consume())
@@ -48,22 +49,24 @@ class StartupOfflineTest {
         vm.beginAd(); runCurrent()
         advanceTimeBy(2_000); runCurrent()
         vm.networkChanged(StartupNetworkState.ONLINE)
-        advanceTimeBy(10_000); runCurrent()
-        assertNull(vm.state.value.offlineTimeout)
+        advanceTimeBy(2_000); runCurrent()
+        assertNull(vm.state.value.adWaitDeadline)
         vm.networkChanged(StartupNetworkState.OFFLINE); runCurrent()
         advanceTimeBy(2_999); runCurrent()
-        assertNull(vm.state.value.offlineTimeout)
+        assertNull(vm.state.value.adWaitDeadline)
         advanceTimeBy(1); runCurrent()
-        assertNotNull(vm.state.value.offlineTimeout)
+        assertEquals(StartupAdWaitEnd.OFFLINE, vm.state.value.adWaitDeadline?.reason)
     }
 
-    @Test fun loadedAdAndNormalCallbackAreNotInterruptedByOfflineTimer() = test { vm ->
+    @Test fun afterSubmissionOfflineAndOverallDeadlinesCannotReleaseRoute() = test { vm ->
         vm.networkChanged(StartupNetworkState.OFFLINE)
         val id = requireNotNull(vm.beginAd()); runCurrent()
-        advanceTimeBy(1_000); runCurrent()
-        vm.adContentLoaded(id)
-        advanceTimeBy(10_000); runCurrent()
-        assertNull(vm.state.value.offlineTimeout)
+        advanceTimeBy(3_000); runCurrent()
+        assertEquals(StartupAdWaitDeadline(id, StartupAdWaitEnd.OFFLINE), vm.state.value.adWaitDeadline)
+        // 门闩已提交，只清理截止信号；等待真实展示的关闭回调。
+        vm.adSubmitted(id)
+        advanceTimeBy(vm.adWaitMillis); runCurrent()
+        assertNull(vm.state.value.adWaitDeadline)
         assertFalse(vm.state.value.ready)
         vm.adFinished(id)
         assertNotNull(vm.consume())
@@ -74,22 +77,33 @@ class StartupOfflineTest {
         vm.beginAd(); runCurrent()
         advanceTimeBy(2_000); runCurrent()
         vm.visibilityChanged(false)
-        advanceTimeBy(20_000); runCurrent()
-        assertNull(vm.state.value.offlineTimeout)
+        advanceTimeBy(2_000); runCurrent()
+        assertNull(vm.state.value.adWaitDeadline)
         vm.visibilityChanged(true)
-        advanceTimeBy(5_000); runCurrent()
-        assertNull(vm.state.value.offlineTimeout)
+        advanceTimeBy(1_000); runCurrent()
+        assertNull(vm.state.value.adWaitDeadline)
         vm.networkChanged(StartupNetworkState.OFFLINE); runCurrent()
         advanceTimeBy(3_000); runCurrent()
-        assertNotNull(vm.state.value.offlineTimeout)
+        assertEquals(StartupAdWaitEnd.OFFLINE, vm.state.value.adWaitDeadline?.reason)
     }
 
-    @Test fun unknownConnectivityNeverReplacesSdkCallback() = test { vm ->
+    @Test fun unknownConnectivityUsesOverallDeadline() = test { vm ->
         vm.networkChanged(StartupNetworkState.UNKNOWN)
-        vm.beginAd(); runCurrent()
-        advanceTimeBy(60_000); runCurrent()
-        assertNull(vm.state.value.offlineTimeout)
+        val id = requireNotNull(vm.beginAd()); runCurrent()
+        advanceTimeBy(vm.adWaitMillis - 1); runCurrent()
+        assertNull(vm.state.value.adWaitDeadline)
+        advanceTimeBy(1); runCurrent()
+        assertEquals(StartupAdWaitDeadline(id, StartupAdWaitEnd.TIME_LIMIT), vm.state.value.adWaitDeadline)
+        assertFalse(vm.canPresentAd(id))
         assertFalse(vm.state.value.ready)
+        vm.adWaitReleased(id)
+        assertTrue(vm.state.value.ready)
+    }
+
+    @Test fun skipBeforeRequestAvoidsAdsAndDoesNotStartMinimumStay() = test { vm ->
+        vm.skipAd()
+        assertNull(vm.beginAd())
+        assertEquals(NotificationDestination.SCREENSHOTS, vm.consume()?.destination)
     }
 
     @Test fun notificationDuringOfflineWaitKeepsLatestRouteAndNewVisitDoesNotReuseOldTimeout() = test { vm ->
@@ -98,12 +112,12 @@ class StartupOfflineTest {
         advanceTimeBy(2_000); runCurrent()
         vm.accept(StartupEntry(NotificationDestination.NETWORK))
         advanceTimeBy(1_000); runCurrent()
-        vm.offlineWaitReleased(id)
+        vm.adWaitReleased(id)
         assertEquals(NotificationDestination.NETWORK, vm.consume()?.destination)
         vm.accept(StartupEntry(NotificationDestination.HOME, hotStart = true))
         vm.networkChanged(StartupNetworkState.ONLINE)
         val next = requireNotNull(vm.beginAd())
-        vm.offlineWaitReleased(id)
+        vm.adWaitReleased(id)
         vm.adFinished(id)
         assertFalse(vm.state.value.ready)
         vm.adFinished(next)

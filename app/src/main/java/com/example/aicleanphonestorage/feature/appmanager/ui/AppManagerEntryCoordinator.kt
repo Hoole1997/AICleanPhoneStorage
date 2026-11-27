@@ -1,12 +1,12 @@
 package com.example.aicleanphonestorage.feature.appmanager.ui
 
-import com.example.aicleanphonestorage.app.ad.InterstitialActions
-import com.example.aicleanphonestorage.app.ad.InterstitialPlacements
 import android.content.Intent
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import com.example.aicleanphonestorage.R
+import com.example.aicleanphonestorage.app.ad.HomeEntryInterstitials
+import com.example.aicleanphonestorage.app.ad.InterstitialPlacements
 import com.example.aicleanphonestorage.core.data.OneShotTransfer
 import com.example.aicleanphonestorage.core.ui.loading.*
 import com.example.aicleanphonestorage.feature.appmanager.data.AppManagerCatalog
@@ -15,12 +15,11 @@ internal class AppManagerEntryCoordinator(
     private val activity: AppCompatActivity,
     private val model: AppManagerEntryViewModel,
     private val transfer: OneShotTransfer<AppManagerCatalog>,
+    private val ads: HomeEntryInterstitials,
     // 功能页真正打开后回调（首页据此隐藏当日入口角标）；授权拒绝、取消或失败均不回调。
     private val decorateIntent: (Intent) -> Unit = {},
     private val onOpened: () -> Unit = {},
 ) {
-    private val ads = InterstitialActions(activity)
-
     init {
         // 广告状态只携带 transfer 令牌，重建后仍由当前页面续接；失败也继续业务。
         ads.register(InterstitialPlacements.APPS_SCAN) { token ->
@@ -64,9 +63,8 @@ internal class AppManagerEntryCoordinator(
         } else dialog?.dismiss()
         when (state) {
             is AppManagerEntryState.Ready -> {
-                if (ads.busy) return
-                model.consume()?.let {
-                    ads.run(InterstitialPlacements.APPS_SCAN, InterstitialPlacements.APPS_SCAN, transfer.put(it))
+                ads.enqueue(InterstitialPlacements.APPS_SCAN) {
+                    model.consume()?.let(transfer::put)
                 }
             }
             AppManagerEntryState.Failed -> {

@@ -66,8 +66,10 @@ class StartupViewModelTest {
     @Test
     fun consentInvocationMustFinishBeforeRequestAndKeepsNotificationArrivingWhileSuspended() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
         try {
             val vm = StartupViewModel(SavedStateHandle(), clock = { testScheduler.currentTime }) {}
+            store.put("startup", vm)
             vm.accept(StartupEntry(NotificationDestination.NETWORK))
             vm.permissionFinished()
             runCurrent()
@@ -100,6 +102,8 @@ class StartupViewModelTest {
             assertTrue(vm.state.value.consentCompleted)
             assertNotNull(vm.beginAd())
         } finally {
+            store.clear()
+            runCurrent()
             Dispatchers.resetMain()
         }
     }
@@ -107,9 +111,11 @@ class StartupViewModelTest {
     @Test
     fun freshProcessRestoreKeepsPendingRouteButRequiresNewConsentInvocation() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
         try {
             val saved = SavedStateHandle()
             val original = StartupViewModel(saved, clock = { testScheduler.currentTime }) {}
+            store.put("original", original)
             original.accept(StartupEntry(NotificationDestination.SCREENSHOTS))
             original.permissionFinished()
             original.consentFinished()
@@ -118,6 +124,7 @@ class StartupViewModelTest {
 
             val copy = SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) })
             val restored = StartupViewModel(copy, clock = { testScheduler.currentTime }) {}
+            store.put("restored", restored)
             restored.permissionFinished()
             runCurrent()
             assertEquals(NotificationDestination.SCREENSHOTS, restored.entry().destination)
@@ -126,6 +133,8 @@ class StartupViewModelTest {
             restored.consentFinished()
             assertNotNull(restored.beginAd())
         } finally {
+            store.clear()
+            runCurrent()
             Dispatchers.resetMain()
         }
     }
@@ -305,6 +314,7 @@ class StartupViewModelTest {
     @Test
     fun languagePreparationCompletesBeforeRequestingAd() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
         try {
             val preparation = CompletableDeferred<Unit>()
             val vm =
@@ -312,6 +322,7 @@ class StartupViewModelTest {
                         preparation.await()
                     }
                     .also { it.permissionFinished(); it.consentFinished() }
+            store.put("startup", vm)
             runCurrent()
             assertNull(vm.beginAd())
             preparation.complete(Unit)
@@ -319,6 +330,8 @@ class StartupViewModelTest {
             assertNotNull(vm.beginAd())
             assertFalse(vm.state.value.ready)
         } finally {
+            store.clear()
+            runCurrent()
             Dispatchers.resetMain()
         }
     }
@@ -376,11 +389,13 @@ class StartupViewModelTest {
     @Test
     fun processRestoreKeepsRouteButDoesNotPretendOldAdIsStillRunning() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
         try {
             val saved = SavedStateHandle()
             val first =
                 StartupViewModel(saved, clock = { testScheduler.currentTime }) {}
                     .also { it.permissionFinished(); it.consentFinished() }
+            store.put("original", first)
             first.accept(StartupEntry(NotificationDestination.UNUSED_FILES))
             runCurrent()
             first.beginAd()
@@ -388,11 +403,14 @@ class StartupViewModelTest {
             val restored =
                 StartupViewModel(copy, clock = { testScheduler.currentTime }) {}
                     .also { it.permissionFinished(); it.consentFinished() }
+            store.put("restored", restored)
             runCurrent()
             assertEquals(NotificationDestination.UNUSED_FILES, restored.entry().destination)
             assertFalse(restored.state.value.ready)
             assertNotNull(restored.beginAd())
         } finally {
+            store.clear()
+            runCurrent()
             Dispatchers.resetMain()
         }
     }

@@ -4,6 +4,7 @@ import com.example.aicleanphonestorage.feature.battery.ui.BatteryEntryViewModel
 import com.example.aicleanphonestorage.feature.battery.ui.BatteryEntryCoordinator
 import com.example.aicleanphonestorage.feature.battery.ui.BatteryEntryState
 import com.example.aicleanphonestorage.app.analytics.FeatureTelemetry
+import com.example.aicleanphonestorage.app.ad.HomeEntryInterstitials
 import com.example.aicleanphonestorage.app.ad.HomeExitAdCoordinator
 
 import android.content.Intent
@@ -84,6 +85,7 @@ class MainActivity : AppCompatActivity() {
         } }
     }
     private lateinit var rating: RatingPromptCoordinator
+    private lateinit var homeEntryAds: HomeEntryInterstitials
     private lateinit var homeExitAds: HomeExitAdCoordinator
     private val malwareEntryModel: com.example.aicleanphonestorage.feature.malware.ui.MalwareEntryViewModel by viewModels {
         viewModelFactory { initializer {
@@ -197,12 +199,14 @@ class MainActivity : AppCompatActivity() {
                 permissionFlow,
                 (application as CleanApplication).container.permissionAccess,
             )
+        homeEntryAds = HomeEntryInterstitials(this)
         trafficEntryCoordinator =
             NetworkTrafficEntryCoordinator(
                 this,
                 trafficEntry,
                 (application as CleanApplication).container.trafficSnapshotTransfer,
                 permissions,
+                homeEntryAds,
                 decorateIntent = { sceneHints.transfer(NotificationDestination.NETWORK, it) },
                 onOpened = { homeViewModel.onFeatureEntered(HomeBadge.NetworkTraffic) },
             )
@@ -212,9 +216,10 @@ class MainActivity : AppCompatActivity() {
                 notificationEntry,
                 (application as CleanApplication).container.notificationCatalogTransfer,
                 permissions,
+                homeEntryAds,
                 onOpened = { homeViewModel.onFeatureEntered(HomeBadge.ClearNotifications) },
             )
-        cleanupCoordinator = CleanupEntryCoordinator(this, cleanupEntry, permissions,
+        cleanupCoordinator = CleanupEntryCoordinator(this, cleanupEntry, permissions, homeEntryAds,
             decorateIntent = { feature, target ->
                 val destination = when (feature) {
                     com.example.aicleanphonestorage.feature.filecleaner.data.CleanupFeature.SCREENSHOTS -> NotificationDestination.SCREENSHOTS
@@ -230,6 +235,7 @@ class MainActivity : AppCompatActivity() {
                 this,
                 appManagerEntry,
                 (application as CleanApplication).container.appManagerTransfer,
+                homeEntryAds,
                 decorateIntent = { sceneHints.transfer(NotificationDestination.APP_MANAGER, it) },
                 onOpened = { homeViewModel.onFeatureEntered(HomeBadge.AppManager) },
             )
@@ -247,6 +253,7 @@ class MainActivity : AppCompatActivity() {
         observeEntryState(malwareEntryModel.state, malwareEntry::render)
         homeActions = HomeEntryActions(
             permissions, trafficEntry, notificationEntry, cleanupEntry, appManagerEntry, batteryEntry, malwareEntry,
+            cancelPendingAd = homeEntryAds::cancelPending,
             sceneHints = sceneHints,
             openSettings = {
                 startActivity(Intent(this, com.example.aicleanphonestorage.feature.settings.SettingsActivity::class.java)
@@ -438,11 +445,13 @@ class MainActivity : AppCompatActivity() {
             homeActions.onFlaggedApkCleanup(riskRun)
         }
         if (intent.getBooleanExtra(NetworkTrafficActivity.EXTRA_REENTER, false)) {
+            homeEntryAds.cancelPending()
             permissions.cancel()
             notificationEntry.cancelEntry()
             trafficEntry.beginEntry()
         }
         if (intent.getBooleanExtra(NotificationCleanerActivity.EXTRA_REENTER, false)) {
+            homeEntryAds.cancelPending()
             permissions.cancel()
             trafficEntry.cancelEntry()
             notificationEntry.beginEntry()

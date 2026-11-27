@@ -44,8 +44,8 @@ def check_packages():
     if not user or not token:
         raise RuntimeError("缺少 GitHub Packages 凭据，请运行 github_aab.py configure-packages。")
     auth = base64.b64encode(f"{user}:{token}".encode()).decode()
-    # 对应当前实际依赖，不能沿用 StreetHtml 旧脚本里的 core 1.0.11。
-    for module, version in (("core", "1.0.15"), ("bill", "1.0.51")):
+    # Bill 从仓库内的 AAR 加载；只检查仍通过 GitHub Packages 获取的 SDK。
+    for module, version in (("core", "1.0.15"), ("ad-risk", "1.0.8")):
         url = f"https://maven.pkg.github.com/toukaRemax/remax_sdk/com/github/toukaremax/{module}/{version}/{module}-{version}.pom"
         request = urllib.request.Request(url, headers={"Authorization": f"Basic {auth}"})
         try:

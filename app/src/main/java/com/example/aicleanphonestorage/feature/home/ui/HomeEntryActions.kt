@@ -17,12 +17,14 @@ internal class HomeEntryActions(
     private val apps: AppManagerEntryViewModel,
     private val battery: BatteryEntryViewModel,
     private val malware: com.example.aicleanphonestorage.feature.malware.ui.MalwareEntryCoordinator,
+    private val cancelPendingAd: () -> Unit,
     private val openSettings: () -> Unit,
     // 测网速没有首页加载/授权步骤，直接打开功能页即视为真正进入。
     private val openSpeedTest: () -> Unit,
     private val sceneHints: com.example.aicleanphonestorage.feature.push.SceneNotificationHints? = null,
 ) : HomeUiActions {
     fun cancelPending() {
+        cancelPendingAd()
         sceneHints?.replace(null)
         malware.cancel()
         permissions.cancel()

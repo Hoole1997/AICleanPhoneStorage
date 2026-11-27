@@ -1,11 +1,11 @@
 package com.example.aicleanphonestorage.feature.notifications.ui
 
-import com.example.aicleanphonestorage.app.ad.InterstitialActions
-import com.example.aicleanphonestorage.app.ad.InterstitialPlacements
 import android.content.Intent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import com.example.aicleanphonestorage.R
+import com.example.aicleanphonestorage.app.ad.HomeEntryInterstitials
+import com.example.aicleanphonestorage.app.ad.InterstitialPlacements
 import com.example.aicleanphonestorage.core.data.OneShotTransfer
 import com.example.aicleanphonestorage.core.permissions.*
 import com.example.aicleanphonestorage.core.ui.loading.LoadingUiState
@@ -18,11 +18,10 @@ internal class NotificationEntryCoordinator(
     private val viewModel: NotificationCleanerViewModel,
     private val transfer: OneShotTransfer<NotificationCatalog>,
     private val permissions: PermissionCoordinator,
+    private val ads: HomeEntryInterstitials,
     // 功能页真正打开后回调（首页据此隐藏当日入口角标）；授权拒绝、取消或失败均不回调。
     private val onOpened: () -> Unit = {},
 ) {
-    private val ads = InterstitialActions(activity)
-
     init {
         // 广告状态只携带 transfer 令牌，重建后仍由当前页面续接；失败也继续业务。
         ads.register(InterstitialPlacements.NOTIFICATIONS_SCAN) { token ->
@@ -94,9 +93,9 @@ internal class NotificationEntryCoordinator(
             NotificationEntryDialogFragment.create(state.phase == NotificationPhase.NeedsAccess)
                 .showNow(manager, NotificationEntryDialogFragment.TAG)
         if (state.phase == NotificationPhase.Ready) {
-            if (ads.busy) return
-            val catalog = viewModel.consumeCatalog() ?: return
-            ads.run(InterstitialPlacements.NOTIFICATIONS_SCAN, InterstitialPlacements.NOTIFICATIONS_SCAN, transfer.put(catalog))
+            ads.enqueue(InterstitialPlacements.NOTIFICATIONS_SCAN) {
+                viewModel.consumeCatalog()?.let(transfer::put)
+            }
         }
     }
 

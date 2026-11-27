@@ -1,5 +1,8 @@
 package com.example.aicleanphonestorage
 
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
 import android.os.SystemClock
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.SavedStateHandle
@@ -9,9 +12,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.example.aicleanphonestorage.app.CleanApplication
+import com.example.aicleanphonestorage.app.ad.HomeEntryInterstitials
 import com.example.aicleanphonestorage.app.ad.InterstitialActions
 import com.example.aicleanphonestorage.core.permissions.PermissionCoordinator
 import com.example.aicleanphonestorage.core.permissions.PermissionFlowViewModel
+import com.example.aicleanphonestorage.core.ui.loading.LoadingUiState
+import com.example.aicleanphonestorage.core.ui.loading.TaskLoadingDialogFragment
 import com.example.aicleanphonestorage.feature.filecleaner.data.CleanupFeature
 import com.example.aicleanphonestorage.feature.filecleaner.data.ScanHandle
 import com.example.aicleanphonestorage.feature.filecleaner.ui.*
@@ -34,6 +40,88 @@ class VideoReentryDeviceTest {
     @Test fun completedScanWaitsUntilHostResumesAndDoesNotNavigateTwice() = verify(paused = true)
 
     @Test fun cancelledEntryIsNotReopenedWhenTheQueueBecomesAvailable() = verify(paused = false, cancelled = true)
+
+    @Test fun completedScanWaitsForFocusAfterDismissingTheScanningDialog() {
+        val index = container.fileScanRepository.index
+        val id = index.start(CleanupFeature.VIDEOS)
+        val handle = ScanHandle(id, CleanupFeature.VIDEOS, 0, "Window focus test")
+        val destinations = mutableListOf<Intent>()
+        // 拦住目标页，验证真实导航 Intent，同时避免目标页主动加载原生广告。
+        val navigation = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.component?.className != FileCleanupActivity::class.java.name) return null
+                destinations += Intent(intent)
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(navigation)
+        try {
+            index.finishScan(handle)
+            ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
+                lateinit var entry: CleanupEntryViewModel
+                lateinit var coordinator: CleanupEntryCoordinator
+                lateinit var loading: TaskLoadingDialogFragment
+                lateinit var finishScan: (Boolean) -> Unit
+                val positions = mutableListOf<String>()
+                scenario.moveToState(Lifecycle.State.CREATED)
+                scenario.onActivity { activity ->
+                    entry = CleanupEntryViewModel(container.fileScanRepository, SavedStateHandle())
+                    val permissions = PermissionCoordinator(activity,
+                        PermissionFlowViewModel(container.permissionAccess, SavedStateHandle()), container.permissionAccess)
+                    val actions = InterstitialActions(activity) { position, callback ->
+                        assertTrue("Host must regain window focus before requesting the ad", activity.hasWindowFocus())
+                        assertFalse(loading.dialog?.isShowing == true)
+                        positions += position
+                        finishScan = callback
+                    }
+                    coordinator = CleanupEntryCoordinator(activity, entry, permissions, HomeEntryInterstitials(activity, actions))
+                }
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                scenario.onActivity { activity ->
+                    loading = TaskLoadingDialogFragment.newInstance(LoadingUiState(id, "Scanning", "Preparing videos", showAd = false))
+                    loading.showNow(activity.supportFragmentManager, "cleanup.entry.loading")
+                }
+                waitUntil("Scanning dialog did not take focus from its host") {
+                    var dialogFocused = false
+                    scenario.onActivity { activity ->
+                        dialogFocused = !activity.hasWindowFocus() && loading.dialog?.window?.decorView?.hasWindowFocus() == true
+                    }
+                    dialogFocused
+                }
+                scenario.onActivity { activity ->
+                    assertFalse(activity.hasWindowFocus())
+                    val ready = CleanupEntryState.Ready(handle)
+                    entryState(entry).value = ready
+                    coordinator.render(ready)
+                    assertTrue(positions.isEmpty())
+                    assertEquals(ready, entry.state.value)
+                    assertTrue(destinations.isEmpty())
+                }
+                // 此后只观察真实窗口与生产回调，不手动重画，也不伪造焦点事件。
+                waitUntil("Scan-complete ad was not requested after focus returned") {
+                    var requested = false
+                    scenario.onActivity { requested = positions.isNotEmpty() }
+                    requested
+                }
+                scenario.onActivity {
+                    assertEquals(listOf("scan_complete_video"), positions)
+                    assertTrue(destinations.isEmpty())
+                    finishScan(false)
+                    finishScan(true)
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity {
+                    assertEquals(listOf("scan_complete_video"), positions)
+                    assertEquals(1, destinations.size)
+                    assertEquals(id, destinations.single().getLongExtra(FileCleanupActivity.EXTRA_SCAN, -1))
+                    assertEquals(CleanupFeature.VIDEOS.name, destinations.single().getStringExtra(FileCleanupActivity.EXTRA_FEATURE))
+                }
+            }
+        } finally {
+            instrumentation.removeMonitor(navigation)
+            index.discard(id)
+        }
+    }
 
     private fun verify(paused: Boolean, cancelled: Boolean = false) {
         val index = container.fileScanRepository.index
@@ -61,14 +149,12 @@ class VideoReentryDeviceTest {
                         scanRequests++
                         finishScan = callback
                     }
-                    coordinator = CleanupEntryCoordinator(activity, entry, permissions, entryAds)
+                    coordinator = CleanupEntryCoordinator(activity, entry, permissions, HomeEntryInterstitials(activity, entryAds))
                     exitAds.run("test.home.exit", "back_home_video")
                 }
                 scenario.moveToState(Lifecycle.State.RESUMED)
                 scenario.onActivity {
-                    val field = CleanupEntryViewModel::class.java.getDeclaredField("current").apply { isAccessible = true }
-                    @Suppress("UNCHECKED_CAST")
-                    val state = field.get(entry) as MutableStateFlow<CleanupEntryState>
+                    val state = entryState(entry)
                     state.value = CleanupEntryState.Ready(handle)
                     coordinator.render(state.value)
                     assertEquals(0, scanRequests)
@@ -134,12 +220,20 @@ class VideoReentryDeviceTest {
         }
     }
 
-    private fun waitUntil(condition: () -> Boolean) {
+    @Suppress("UNCHECKED_CAST")
+    private fun entryState(entry: CleanupEntryViewModel): MutableStateFlow<CleanupEntryState> =
+        CleanupEntryViewModel::class.java.getDeclaredField("current").apply { isAccessible = true }
+            .get(entry) as MutableStateFlow<CleanupEntryState>
+
+    private fun waitUntil(
+        failure: String = "Completed video scan did not resume navigation after the advertising queue became available",
+        condition: () -> Boolean,
+    ) {
         val end = SystemClock.uptimeMillis() + 5000
         while (SystemClock.uptimeMillis() < end) {
             if (condition()) return
             SystemClock.sleep(40)
         }
-        fail("Completed video scan did not resume navigation after the advertising queue became available")
+        fail(failure)
     }
 }

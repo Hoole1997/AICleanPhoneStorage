@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Prepare audited SDK dependencies; never rewrite original vendor AARs.
 
-Only XM's duplicate R8 annotation is removed. Broad consumer rules for Android,
-AndroidX and Google are narrowed by the SDK source-set keep rules. Native
-assets, manifests and vendor-specific consumer rules are preserved verbatim.
+Vendor copies of the R8 lambda marker are removed so D8 can synthesize its own
+when dexing local AARs. Broad consumer rules for Android, AndroidX and Google
+are narrowed by the SDK source-set keep rules. Native assets, manifests and
+vendor-specific consumer rules are preserved verbatim.
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ def filtered_rules(raw: bytes) -> bytes:
                       if not BROAD_RULE.fullmatch(line.strip())) + "\n").encode("utf-8")
 
 
-def remove_duplicate_marker(raw: bytes) -> bytes:
+def remove_r8_marker(raw: bytes) -> bytes:
     output = BytesIO()
     with ZipFile(BytesIO(raw)) as source, ZipFile(output, "w", ZIP_DEFLATED) as target:
         for entry in source.infolist():
@@ -56,8 +57,8 @@ def prepare(inputs: Path, output: Path) -> None:
         with ZipFile(inputs / name) as source, ZipFile(output / name, "w", ZIP_DEFLATED) as target:
             for entry in source.infolist():
                 payload = source.read(entry)
-                if entry.filename == "classes.jar" and name.startswith("xm-"):
-                    payload = remove_duplicate_marker(payload)
+                if entry.filename == "classes.jar":
+                    payload = remove_r8_marker(payload)
                 elif entry.filename == "proguard.txt":
                     payload = filtered_rules(payload)
                 target.writestr(entry, payload)
