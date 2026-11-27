@@ -10,7 +10,8 @@
     <dimen name="new_user_ring_size">116.339dp</dimen>
     <dimen name="new_user_page_gutter">16dp</dimen>
     <dimen name="new_user_header_space">44dp</dimen>
-    <dimen name="new_user_bottom_space">88dp</dimen>
-    <dimen name="new_user_compact_bottom_space">24dp</dimen>
+    <dimen name="new_user_footer_horizontal_padding">30dp</dimen>
+    <dimen name="new_user_footer_top_padding">12dp</dimen>
+    <dimen name="new_user_footer_bottom_padding">24dp</dimen>
     <dimen name="new_user_row_gap">12dp</dimen>
 </resources>

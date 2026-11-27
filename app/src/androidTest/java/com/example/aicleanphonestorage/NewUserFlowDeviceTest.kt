@@ -3,6 +3,7 @@ package com.example.aicleanphonestorage
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.os.LocaleList
 import android.os.SystemClock
 import android.view.ContextThemeWrapper
@@ -80,7 +81,13 @@ class NewUserFlowDeviceTest {
                     assertTrue(binding.systemRow.itemValue.text.contains(android.os.Build.VERSION.RELEASE))
                     assertEquals(context.getString(R.string.new_user_done), binding.engineRow.itemValue.text.toString())
                     assertEquals(View.VISIBLE, binding.completedCheck.visibility)
-                    binding.scanScroll.fullScroll(View.FOCUS_DOWN)
+                    val beforeScroll = Rect()
+                    assertTrue("Complete action is visible on entry", binding.scanAction.getGlobalVisibleRect(beforeScroll))
+                    assertEquals(binding.scanAction.height, beforeScroll.height())
+                    binding.scanScroll.scrollTo(0, binding.scanContent.height)
+                    val afterScroll = Rect()
+                    assertTrue(binding.scanAction.getGlobalVisibleRect(afterScroll))
+                    assertEquals("Scrolling the device details must leave the action in place", beforeScroll, afterScroll)
                 }
                 instrumentation.waitForIdleSync()
                 instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
@@ -104,7 +111,7 @@ class NewUserFlowDeviceTest {
         for (tag in locales) for (scale in listOf(1f, 2f)) {
             renderAndCheck(tag, scale, if (scale == 1f) 375 else 320, if (scale == 1f) 948 else 568, complete, "complete")
         }
-        renderAndCheck("en", 1f, 375, 948, DeviceScanState(values = values.dropLast(1) + null), "scanning")
+        renderAndCheck("en", 1f, 320, 568, DeviceScanState(values = values.dropLast(1) + null), "scanning")
         renderAndCheck("en", 2f, 320, 568, DeviceScanState(values = values.dropLast(1) + null, engineFailed = true), "failed")
     }
 
@@ -167,9 +174,15 @@ class NewUserFlowDeviceTest {
             val binding = ScreenDeviceScanBinding.inflate(LayoutInflater.from(themed))
             val renderer = DeviceScanRenderer(binding)
             try {
-                // 设计截图含 44dp 系统栏；这里只在测试视口保留同等空间，不伪造时间/信号图标。
+                // 离屏布局不接收窗口 inset，分别为滚动区和按钮区模拟状态栏、导航栏占用。
+                val navigationInset = 24
                 binding.scanScroll.setPadding(0, 44, 0, 0)
-                binding.scanContent.setPadding(16, 44, 16, 88)
+                binding.scanFooter.setPadding(
+                    binding.scanFooter.paddingLeft,
+                    binding.scanFooter.paddingTop,
+                    binding.scanFooter.paddingRight,
+                    binding.scanFooter.paddingBottom + navigationInset,
+                )
                 renderer.render(state)
                 binding.root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
@@ -189,6 +202,24 @@ class NewUserFlowDeviceTest {
                     if (view is ViewGroup) for (i in 0 until view.childCount) checkText(view.getChildAt(i))
                 }
                 checkText(binding.root)
+                fun boundsInRoot(view: View) = Rect().also { bounds ->
+                    view.getDrawingRect(bounds)
+                    binding.root.offsetDescendantRectToMyCoords(view, bounds)
+                }
+
+                val button = binding.scanAction
+                assertSame(binding.scanFooter, button.parent)
+                assertSame(binding.root, binding.scanFooter.parent)
+                assertSame(binding.root, binding.scanScroll.parent)
+                val viewport = boundsInRoot(binding.scanScroll)
+                val actionOnEntry = boundsInRoot(button)
+                assertTrue("$tag/$scale/$name scroll area ends above the footer",
+                    viewport.bottom <= boundsInRoot(binding.scanFooter).top)
+                assertTrue("$tag/$scale/$name button fits on entry above the navigation bar",
+                    actionOnEntry.left >= 0 && actionOnEntry.right <= width && actionOnEntry.top >= viewport.bottom &&
+                        actionOnEntry.bottom <= height - navigationInset)
+                assertTrue(button.height >= 48)
+
                 fun save(suffix: String) {
                     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                     try {
@@ -198,10 +229,13 @@ class NewUserFlowDeviceTest {
                 }
                 save("top")
                 binding.scanScroll.scrollTo(0, binding.scanContent.height)
+                if (height == 568) {
+                    assertTrue("$tag/$scale/$name details can scroll on a small screen", binding.scanScroll.scrollY > 0)
+                    assertTrue("$tag/$scale/$name last row is reachable above the footer",
+                        boundsInRoot(binding.engineRow.root).bottom <= viewport.bottom)
+                }
+                assertEquals("$tag/$scale/$name action stays fixed on scroll", actionOnEntry, boundsInRoot(button))
                 save("bottom")
-                val button = binding.scanAction
-                assertTrue("$tag/$scale button is reachable", button.bottom - binding.scanScroll.scrollY <= height - 44)
-                assertTrue(button.height >= 48)
             } finally { renderer.dispose() }
         }
     }

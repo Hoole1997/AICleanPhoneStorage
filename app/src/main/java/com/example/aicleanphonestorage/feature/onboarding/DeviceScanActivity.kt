@@ -8,6 +8,7 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.lifecycleScope
@@ -72,13 +73,17 @@ class DeviceScanActivity : AppCompatActivity() {
         val binding = ScreenDeviceScanBinding.inflate(layoutInflater)
         setContentView(binding.root)
         whenStartupLandingVisible { journey.land("device_scan") }
+        val footerGutter = resources.getDimensionPixelSize(R.dimen.new_user_footer_horizontal_padding)
+        val footerBottom = resources.getDimensionPixelSize(R.dimen.new_user_footer_bottom_padding)
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            binding.scanScroll.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            val gutter = resources.getDimensionPixelSize(R.dimen.new_user_page_gutter)
-            val compact = resources.configuration.screenHeightDp < 850 || resources.configuration.fontScale >= 1.5f
-            binding.scanContent.setPadding(gutter, resources.getDimensionPixelSize(R.dimen.new_user_header_space), gutter,
-                resources.getDimensionPixelSize(if (compact) R.dimen.new_user_compact_bottom_space else R.dimen.new_user_bottom_space))
+            // 上方视口处理状态栏，固定操作区处理导航栏；重复分发时始终从设计尺寸计算。
+            binding.scanScroll.updatePadding(left = bars.left, top = bars.top, right = bars.right)
+            binding.scanFooter.updatePadding(
+                left = footerGutter + bars.left,
+                right = footerGutter + bars.right,
+                bottom = footerBottom + bars.bottom,
+            )
             insets
         }
         ViewCompat.requestApplyInsets(binding.root)

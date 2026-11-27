@@ -1,15 +1,20 @@
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@color/new_user_background">
-    <ImageView android:contentDescription="@null" android:layout_width="match_parent" android:layout_height="334dp"
-        android:src="@drawable/new_user_background" android:scaleType="fitXY" android:importantForAccessibility="no" />
+    <ImageView android:contentDescription="@null" android:layout_width="0dp" android:layout_height="334dp"
+        android:src="@drawable/new_user_background" android:scaleType="fitXY" android:importantForAccessibility="no"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+
     <androidx.core.widget.NestedScrollView android:id="@+id/scanScroll"
-        android:layout_width="match_parent" android:layout_height="match_parent"
-        android:clipToPadding="false" android:scrollbars="none">
+        android:layout_width="0dp" android:layout_height="0dp"
+        android:clipToPadding="false" android:scrollbars="none"
+        app:layout_constraintTop_toTopOf="parent" app:layout_constraintBottom_toTopOf="@id/scanFooter"
+        app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent">
         <LinearLayout android:id="@+id/scanContent" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:paddingHorizontal="@dimen/new_user_page_gutter" android:paddingTop="@dimen/new_user_header_space"
-            android:orientation="vertical">
+            android:paddingBottom="@dimen/new_user_row_gap" android:orientation="vertical">
             <!-- 原稿拆层：手机/星星固定，蓝色扫描弧独立旋转；完成时换原版整环和勾选。 -->
             <FrameLayout android:layout_width="@dimen/new_user_hero_size" android:layout_height="@dimen/new_user_hero_size"
                 android:layout_gravity="center_horizontal" android:importantForAccessibility="noHideDescendants">
@@ -52,16 +57,26 @@
             <TextView android:id="@+id/scanError" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="12dp" android:textSize="14sp" android:textColor="@color/new_user_title"
                 android:accessibilityLiveRegion="polite" android:visibility="gone" />
-            <com.google.android.material.button.MaterialButton android:id="@+id/scanAction"
-                android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"
-                android:layout_marginHorizontal="14dp" android:layout_marginTop="32dp"
-                android:paddingVertical="14dp" android:insetTop="0dp" android:insetBottom="0dp"
-                android:text="@string/new_user_scanning" android:textSize="16sp" android:textAllCaps="false"
-                android:fontFamily="sans-serif-medium" android:includeFontPadding="false"
-                android:letterSpacing="0" android:textStyle="normal"
-                android:elevation="0dp" android:stateListAnimator="@null"
-                android:textColor="@android:color/white" android:enabled="false"
-                app:cornerRadius="24dp" app:backgroundTint="@color/new_user_button" />
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
-</FrameLayout>
+
+    <!-- 底部操作区独立测量，小屏和长翻译只压缩上方滚动视口。 -->
+    <FrameLayout android:id="@+id/scanFooter"
+        android:layout_width="0dp" android:layout_height="wrap_content"
+        android:background="@color/new_user_background"
+        android:paddingHorizontal="@dimen/new_user_footer_horizontal_padding"
+        android:paddingTop="@dimen/new_user_footer_top_padding"
+        android:paddingBottom="@dimen/new_user_footer_bottom_padding"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent">
+        <com.google.android.material.button.MaterialButton android:id="@+id/scanAction"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"
+            android:paddingVertical="14dp" android:insetTop="0dp" android:insetBottom="0dp"
+            android:text="@string/new_user_scanning" android:textSize="16sp" android:textAllCaps="false"
+            android:fontFamily="sans-serif-medium" android:includeFontPadding="false"
+            android:letterSpacing="0" android:textStyle="normal"
+            android:elevation="0dp" android:stateListAnimator="@null"
+            android:textColor="@android:color/white" android:enabled="false"
+            app:cornerRadius="24dp" app:backgroundTint="@color/new_user_button" />
+    </FrameLayout>
+</androidx.constraintlayout.widget.ConstraintLayout>
