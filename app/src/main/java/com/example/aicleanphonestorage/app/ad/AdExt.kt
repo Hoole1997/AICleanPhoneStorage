@@ -118,6 +118,10 @@ private suspend fun awaitAds(position: String): ReMax? {
     return ads.takeIf { isAdSlotEnabled(position) }
 }
 
+/**
+ * 广告位开关的唯一判断入口；SDK 内置门槛已关闭，原因见 AdConfiguration.applySlotSwitch。
+ * 未配置的位置视为关闭。SDK 初始化前返回 true，各入口会在 awaitAds 初始化后再查一次。
+ */
 internal fun isAdSlotEnabled(positionName: String): Boolean {
     val config = AdSdkInitializer.ads?.config ?: return true
     return config.slots?.get(positionName) == true
