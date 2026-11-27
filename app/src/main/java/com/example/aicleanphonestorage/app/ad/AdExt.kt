@@ -18,7 +18,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-private val PLACEMENT_WAIT = 5.seconds
+private val NATIVE_PREPARATION_TIMEOUT = 5.seconds
+private val INTERSTITIAL_PREPARATION_TIMEOUT = 15.seconds
 
 internal fun FragmentActivity.loadNative(
     positionName: String,
@@ -41,7 +42,7 @@ internal fun FragmentActivity.loadNative(
 }
 
 private suspend fun FragmentActivity.showNative(position: String, container: ViewGroup, attempt: AdEntryAttempt): Boolean {
-    val slot = withTimeoutOrNull(PLACEMENT_WAIT) {
+    val slot = withTimeoutOrNull(NATIVE_PREPARATION_TIMEOUT) {
         val native = awaitAds(position, attempt)?.native(position) ?: return@withTimeoutOrNull null
         attempt.timeoutReason = AdEntrySkip.INVENTORY_TIMEOUT
         if (!native.awaitPresentableInventory()) {
@@ -64,7 +65,8 @@ private suspend fun FragmentActivity.showNative(position: String, container: Vie
 
 internal fun FragmentActivity.loadInterstitial(positionName: String, startupId: String? = null, call: (Boolean) -> Unit) =
     launchInterstitialRequest(positionName, call, startupId) { loading, attempt ->
-        val slot = withTimeoutOrNull(PLACEMENT_WAIT) {
+        // SDK 就绪、库存与窗口焦点共用同一段插屏准备预算。
+        val slot = withTimeoutOrNull(INTERSTITIAL_PREPARATION_TIMEOUT) {
             val interstitial = awaitAds(positionName, attempt)?.interstitial(positionName)
                 ?: return@withTimeoutOrNull null
             if (!awaitPresentationWindow(attempt)) return@withTimeoutOrNull null
