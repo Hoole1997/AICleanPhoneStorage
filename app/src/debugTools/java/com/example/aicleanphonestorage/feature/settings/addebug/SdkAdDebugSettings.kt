@@ -33,7 +33,7 @@ internal object SdkAdDebugSettings : AdDebugSettings {
     override suspend fun diagnostics(format: DebugAdFormat, source: DebugAdSource): String =
         withContext(Dispatchers.Main.immediate) {
             val riskBlocked = DeviceRiskRuntime.blockedPlatforms.value.joinToString { it.name }.ifEmpty { "none" }
-            val ready = AdSdkInitializer.ads?.debugSlot(format)?.isReadyForShow(DeviceRiskRuntime.blockedPlatforms.value)?.toString() ?: "unavailable"
+            val ready = AdSdkInitializer.ads?.debugSlot(format)?.isReady()?.toString() ?: "unavailable"
             buildString {
                 appendLine("ReMax SDK ${ReMax.VERSION}")
                 appendLine("Format=${format.name}, source=${source.name}")

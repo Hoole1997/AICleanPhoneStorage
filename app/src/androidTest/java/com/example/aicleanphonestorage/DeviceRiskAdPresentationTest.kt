@@ -29,27 +29,25 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 使用两个内存广告源验证风控只过滤展示候选，不联网或触发真实曝光。 */
+/** 使用两个内存广告源验证 SDK 全局屏蔽同时作用于加载与展示，不联网或触发真实曝光。 */
 @RunWith(AndroidJUnit4::class)
 class DeviceRiskAdPresentationTest {
     @get:Rule val noHotStartAds = NoHotStartAdsRule()
 
     @Test
-    fun blockedStockLoadsFirstButOnlyAllowedStockCanBePresented() {
+    fun blockedPlatformCannotLoadOrShowUntilRestrictionsAreCleared() {
         val blocked = ControlledAdapter(Platform.PANGLE, price = 9.0)
         val allowed = ControlledAdapter(Platform.MAX, price = 1.0)
         val excludedPlatforms = setOf(blocked.platform)
-        val passive = LoadProbe()
-        val shared = LoadProbe()
         val eligible = LoadProbe()
-        val cancelled = LoadProbe()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
+        lateinit var sdk: ReMax
         lateinit var slot: AdSlot
 
         try {
             ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
-                    val sdk = ReMax.initialize(
+                    sdk = ReMax.initialize(
                         activity.application,
                         AdConfig(units = mapOf(
                             Placement(blocked.platform, AdFormat.OPEN) to "risk_fixture_blocked",
@@ -59,41 +57,29 @@ class DeviceRiskAdPresentationTest {
                         adapters = listOf(blocked, allowed),
                     )
                     slot = sdk.appOpen("risk_fixture_splash")
-                    slot.observeReadyForShow(excludedPlatforms, passive)
-                }
-                instrumentation.waitForIdleSync()
-                scenario.onActivity {
-                    assertEquals(listOf("no_inventory"), passive.results)
-                    assertEquals(listOf(0, 0), listOf(blocked.loads, allowed.loads))
-
-                    // 共享加载先发出，再观察可展示库存。两种观察口径可以同时存在。
-                    slot.load(shared)
-                    slot.observeReadyForShow(excludedPlatforms, eligible)
-                    slot.observeReadyForShow(excludedPlatforms, cancelled).cancel()
-                    blocked.completeLoad()
-                }
-                instrumentation.waitForIdleSync()
-                scenario.onActivity { activity ->
-                    assertEquals(listOf(1, 1), listOf(blocked.loads, allowed.loads))
-                    assertEquals(listOf("ready"), shared.results)
-                    assertTrue(slot.isReady())
-                    assertFalse(slot.isReadyForShow(excludedPlatforms))
-                    assertTrue(eligible.results.isEmpty())
-                    assertFalse(slot.show(activity, excludedPlatforms) is ShowResult.Submitted)
-                    assertEquals(listOf(0, 0), listOf(blocked.presentations, allowed.presentations))
+                    sdk.blockPlatforms(excludedPlatforms)
+                    slot.load(eligible)
                     allowed.completeLoad()
                 }
                 instrumentation.waitForIdleSync()
                 scenario.onActivity { activity ->
+                    assertEquals(listOf(0, 1), listOf(blocked.loads, allowed.loads))
                     assertEquals(listOf("ready"), eligible.results)
-                    assertTrue(cancelled.results.isEmpty())
-                    assertEquals(listOf(1, 1), listOf(blocked.loads, allowed.loads))
-
-                    assertTrue(slot.show(activity, excludedPlatforms) is ShowResult.Submitted)
+                    assertTrue(slot.show(activity) is ShowResult.Submitted)
                     assertEquals(listOf(0, 1), listOf(blocked.presentations, allowed.presentations))
-                    // 展示限制只用于当次调用。未入选的高价平台素材仍在共享库存中。
-                    assertTrue(slot.isReadyForShow(setOf(allowed.platform)))
-                    assertFalse(slot.isReadyForShow(Platform.entries.toSet()))
+                    sdk.blockPlatforms(Platform.entries.toSet())
+                    assertFalse(slot.isReady())
+                    assertFalse(slot.show(activity) is ShowResult.Submitted)
+
+                    sdk.blockPlatforms(setOf(allowed.platform))
+                    slot.load()
+                    blocked.completeLoad()
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    assertTrue(slot.isReady())
+                    assertTrue(slot.show(activity) is ShowResult.Submitted)
+                    assertEquals(listOf(1, 1), listOf(blocked.presentations, allowed.presentations))
                 }
             }
         } finally {

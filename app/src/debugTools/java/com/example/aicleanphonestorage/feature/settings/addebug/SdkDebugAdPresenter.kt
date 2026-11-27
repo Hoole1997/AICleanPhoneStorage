@@ -11,7 +11,6 @@ import com.example.aicleanphonestorage.app.ad.ReMaxConsent
 import com.example.aicleanphonestorage.app.ad.awaitCompletion
 import com.example.aicleanphonestorage.app.ad.awaitPresentableInventory
 import com.example.aicleanphonestorage.app.ad.canPresentAdIn
-import com.example.aicleanphonestorage.app.risk.DeviceRiskRuntime
 import com.example.aicleanphonestorage.core.lifecycle.ForegroundTransitionGuard
 import com.remax.ads.ShowListener
 import com.remax.ads.ShowResult
@@ -29,7 +28,7 @@ internal class SdkDebugAdPresenter {
         format: DebugAdFormat,
     ): String = withContext(Dispatchers.Main.immediate) {
         // 预览沿用真实广告同意状态，调试控制不能绕过下游平台要求。
-        if (!ReMaxConsent.canRequestAds(activity)) return@withContext activity.getString(R.string.ad_debug_preview_consent)
+        if (!ReMaxConsent.canRequestAds.value) return@withContext activity.getString(R.string.ad_debug_preview_consent)
         if (!activity.canPresentAdIn()) return@withContext activity.getString(R.string.ad_debug_preview_background)
 
         val ads = AdSdkInitializer.ads
@@ -38,7 +37,6 @@ internal class SdkDebugAdPresenter {
         try {
             val slot = ads.debugSlot(format)
             when (withTimeoutOrNull(INVENTORY_TIMEOUT) {
-                slot.load()
                 slot.awaitPresentableInventory()
             }) {
                 null -> return@withContext activity.getString(R.string.ad_debug_sdk_load_timeout)
@@ -47,16 +45,15 @@ internal class SdkDebugAdPresenter {
             }
             // 加载监听只负责库存；展示前重新核对宿主可见性，防止失焦或返回后迟到展示。
             if (!activity.canPresentAdIn()) return@withContext activity.getString(R.string.ad_debug_preview_background)
-            if (!ReMaxConsent.canRequestAds(activity)) return@withContext activity.getString(R.string.ad_debug_preview_consent)
-            val excluded = DeviceRiskRuntime.blockedPlatforms.value
+            if (!ReMaxConsent.canRequestAds.value) return@withContext activity.getString(R.string.ad_debug_preview_consent)
 
             if (format == DebugAdFormat.NATIVE) {
-                val result = slot.show(activity, container, AdConfiguration.NATIVE_STYLE, excluded)
+                val result = slot.show(activity, container, AdConfiguration.NATIVE_STYLE)
                 activity.describeRejection(result) ?: activity.getString(R.string.ad_debug_sdk_native_submitted)
             } else {
                 val completion = CompletableDeferred<DisplayCompletion>()
                 var rewardEarned = false
-                val result = slot.show(activity, excluded, object : ShowListener {
+                val result = slot.show(activity, object : ShowListener {
                     override fun onClose() {
                         completion.complete(DisplayCompletion(rewardEarned = rewardEarned))
                     }

@@ -144,7 +144,7 @@ class NewUserFlowTest {
                     resolved++; true
                 }) {}
                 retained.put("$index", vm)
-                vm.accept(entry); vm.permissionFinished(); vm.consentFinished(); runCurrent()
+                vm.accept(entry); vm.permissionFinished(); vm.startAdPreparation(); runCurrent()
                 assertNull(vm.consume()); assertEquals(0, resolved)
                 val ad = requireNotNull(vm.beginAd())
                 advanceTimeBy(3_000); runCurrent()

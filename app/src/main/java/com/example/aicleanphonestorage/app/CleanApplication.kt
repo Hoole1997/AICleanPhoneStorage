@@ -2,6 +2,7 @@ package com.example.aicleanphonestorage.app
 
 import android.app.Application
 import com.example.aicleanphonestorage.app.ad.HotStartAdCoordinator
+import com.example.aicleanphonestorage.app.ad.ReMaxConsent
 import com.example.aicleanphonestorage.app.ad.AdSdkInitializer
 import com.example.aicleanphonestorage.core.diagnostics.PerformanceDiagnostics
 import com.example.aicleanphonestorage.core.locale.AppLanguageController
@@ -41,6 +42,7 @@ class CleanApplication : Application(), NotificationRuntimeOwner {
         com.example.aicleanphonestorage.core.data.apps.InstalledAppCountMonitor(
             this, container.installedAppCount, notificationRuntime::refreshResident,
         ).start()
+        registerActivityLifecycleCallbacks(ReMaxConsent)
         AdSdkInitializer.initialize(this)
         container.uninstallRetention.start(languages)
         HotStartAdCoordinator(this)

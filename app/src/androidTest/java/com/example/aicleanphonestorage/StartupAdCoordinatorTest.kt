@@ -238,15 +238,15 @@ class StartupAdCoordinatorTest {
     }
 
     @Test
-    fun splashRequestWaitsForConsentReturnAndDoesNotRepeatOnDuplicateCompletion() {
+    fun splashWaitsForAdPreparationAndDoesNotRepeat() {
         ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
             lateinit var host: Host
             lateinit var complete: (Boolean) -> Unit
             var requests = 0
             scenario.onActivity { activity ->
-                host = bind(activity, consentComplete = false) { position, callback ->
+                host = bind(activity, prepareAds = false) { position, callback ->
                     assertEquals("splash", position)
-                    assertTrue(host.model.state.value.consentCompleted)
+                    assertTrue(host.model.state.value.adPreparationCompleted)
                     requests++
                     complete = callback
                 }
@@ -257,23 +257,23 @@ class StartupAdCoordinatorTest {
                 host.ads.windowFocusChanged(activity.hasWindowFocus())
                 assertTrue(host.model.state.value.prepared)
                 assertTrue(host.model.state.value.permissionCompleted)
-                assertFalse(host.model.state.value.consentCompleted)
+                assertFalse(host.model.state.value.adPreparationCompleted)
                 assertEquals(0, requests)
             }
-            // 等待真实首帧和调度周期，确认可见启动页也不会在同意调用返回前请求开屏。
+            // 等待真实首帧，确认开屏在广告准备完成后才提交。
             SystemClock.sleep(200)
             scenario.onActivity {
                 assertEquals(0, requests)
                 assertNull(host.model.consume())
                 host.model.accept(StartupEntry(NotificationDestination.SCREENSHOTS))
-                host.model.consentFinished()
+                host.model.startAdPreparation()
             }
             waitUntil {
                 scenario.onActivity { host.ads.windowFocusChanged(it.hasWindowFocus()) }
                 requests == 1
             }
             scenario.onActivity {
-                host.model.consentFinished()
+                host.model.startAdPreparation()
                 assertNull(host.model.beginAd())
                 complete(false)
                 complete(true)
@@ -377,7 +377,7 @@ class StartupAdCoordinatorTest {
     private fun bind(
         activity: AppCompatActivity,
         permissionsComplete: Boolean = true,
-        consentComplete: Boolean = true,
+        prepareAds: Boolean = true,
         network: kotlinx.coroutines.flow.Flow<StartupNetworkState> = kotlinx.coroutines.flow.MutableStateFlow(StartupNetworkState.ONLINE),
         adWaitMillis: Long = 10_000L,
         cancel: () -> Unit = {},
@@ -392,7 +392,7 @@ class StartupAdCoordinatorTest {
                         StartupViewModel(SavedStateHandle(), adWaitMillis = adWaitMillis) {}
                             .also {
                                 if (permissionsComplete) it.permissionFinished()
-                                if (consentComplete) it.consentFinished()
+                                if (prepareAds) it.startAdPreparation()
                             }
                     }
                 },

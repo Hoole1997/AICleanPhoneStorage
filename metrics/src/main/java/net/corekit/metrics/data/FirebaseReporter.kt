@@ -110,6 +110,8 @@ class FirebaseReporter : ReporterData {
      * @param data 要上报的数据
      */
     override fun reportData(eventName: String, data: Map<String, Any>) {
+        // Firebase reserves ad_click for automatic collection.
+        if (eventName == "ad_click") return
         try {
             // 先尝试直接获取Firebase Analytics实例
             var analytics = retrieveFirebaseAnalytics()

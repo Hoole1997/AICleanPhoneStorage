@@ -27,26 +27,32 @@ import net.corekit.core.controller.ChannelUserController
  */
 internal object DeviceRiskRuntime {
     private val lock = Any()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val policyRefresh = Mutex()
     private val policy = MutableSharedFlow<DeviceAdRiskConfig>(replay = 1)
     private val platformRestrictions = MutableStateFlow<Set<Platform>>(emptySet())
     val blockedPlatforms = platformRestrictions.asStateFlow()
     @Volatile private var coordinator: DeviceRiskCoordinator? = null
 
-    fun initialize(application: Application, telemetryReady: Deferred<Boolean>) {
+    fun initialize(
+        application: Application,
+        telemetryReady: Deferred<Boolean>,
+        onPlatformsChanged: (Set<Platform>) -> Unit,
+    ) {
         synchronized(lock) {
             if (coordinator != null) return
             val telemetry = DeviceRiskTelemetry()
             val bridge = DeviceRiskPolicyBridge(
                 scope, policy,
                 { platform, restricted ->
-                    platformRestrictions.value = if (restricted) {
+                    val blocked = if (restricted) {
                         platformRestrictions.value + platform
                     } else platformRestrictions.value - platform
+                    onPlatformsChanged(blocked)
+                    platformRestrictions.value = blocked
                     true
                 },
-                telemetry::reportAdBlock,
+                { signal, policy -> scope.launch(Dispatchers.Default) { telemetry.reportAdBlock(signal, policy) } },
             )
             val sdk = try {
                 createDeviceRiskSdk(application, telemetry::reportXmEvent)
@@ -108,7 +114,7 @@ internal object DeviceRiskRuntime {
     }
 
     private fun uploadForPaidUser(sdk: DeviceRiskSdk, telemetryReady: Deferred<Boolean>) {
-        scope.launch {
+        scope.launch(Dispatchers.Default) {
             // 只消费首次已锁定归因。自然量不调用显式设备上报，未锁定最多等待 30 秒。
             val paid = withTimeoutOrNull(ATTRIBUTION_WAIT_MS) {
                 if (!telemetryReady.await()) return@withTimeoutOrNull false

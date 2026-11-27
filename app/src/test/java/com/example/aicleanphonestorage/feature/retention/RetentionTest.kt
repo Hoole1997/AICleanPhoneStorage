@@ -155,7 +155,7 @@ class RetentionTest {
                     resolveRetention = { checks++; enabled }) {}
                 retained.put("$enabled", model)
                 model.accept(StartupEntry(NotificationDestination.HOME, uninstallRetention = true))
-                model.permissionFinished(); model.consentFinished(); runCurrent()
+                model.permissionFinished(); model.startAdPreparation(); runCurrent()
                 val id = requireNotNull(model.beginAd())
                 advanceTimeBy(3_000); runCurrent()
                 assertNull(model.consume()); assertEquals(0, checks)
@@ -176,7 +176,7 @@ class RetentionTest {
             val vm = StartupViewModel(SavedStateHandle(), clock = { testScheduler.currentTime }, resolveRetention = { gate.await() }) {}
             retained.put("vm", vm)
             vm.accept(StartupEntry(NotificationDestination.HOME, uninstallRetention = true))
-            vm.permissionFinished(); vm.consentFinished(); runCurrent()
+            vm.permissionFinished(); vm.startAdPreparation(); runCurrent()
             val ad = requireNotNull(vm.beginAd()); vm.adFinished(ad); advanceTimeBy(3_000); runCurrent()
             vm.consume(); runCurrent()
             vm.accept(StartupEntry(NotificationDestination.CLEAN))

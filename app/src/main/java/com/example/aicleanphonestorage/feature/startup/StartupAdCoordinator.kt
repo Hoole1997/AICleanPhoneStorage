@@ -16,7 +16,7 @@ import com.example.aicleanphonestorage.app.ad.loadSplash
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
-/** 等启动页可见、语言/权限准备及 consent 调用结束后请求 loadSplash；SDK 管理广告结果。 */
+/** 等启动页可见、语言、权限和广告准备完成后请求 loadSplash；SDK 管理广告结果。 */
 internal class StartupAdCoordinator(
     private val activity: AppCompatActivity,
     private val root: View,

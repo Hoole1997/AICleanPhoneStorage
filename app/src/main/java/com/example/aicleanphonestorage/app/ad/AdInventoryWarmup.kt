@@ -2,24 +2,32 @@ package com.example.aicleanphonestorage.app.ad
 
 import com.remax.ads.AdConfig
 import com.remax.ads.AdFormat
+import com.remax.ads.Placement
 
-/** 主线程使用。当前项目按平台和广告类型共用单元 ID，每种类型只提交一次预请求。 */
+/** 主线程使用。当前项目按平台和广告类型共用单元 ID，仅在出现新的可用单元时重新预热对应类型。 */
 internal class AdInventoryWarmup {
-    private val requested = mutableSetOf<AdFormat>()
+    private val requestedUnits = mutableMapOf<AdFormat, Map<Placement, String>>()
 
-    fun request(config: AdConfig, load: (AdFormat, String) -> Unit): Set<AdFormat> {
+    fun request(config: AdConfig, load: (AdFormat, String) -> Boolean): Set<AdFormat> {
         val submitted = mutableSetOf<AdFormat>()
         val slots = config.slots.orEmpty()
         val enabledPositions = slots.filterValues { it }.keys
-        val configuredFormats = config.units.asSequence()
-            .filter { (placement, id) -> id.isNotBlank() && config.enabled[placement] != false }
-            .map { (placement, _) -> placement.format }
-            .toSet()
+        val enabledUnits = config.units.filter { (placement, id) ->
+            id.isNotBlank() && placement.platform in config.priority && config.enabled[placement] != false
+        }
 
         fun submit(format: AdFormat, position: String?) {
-            if (position == null || format !in configuredFormats || !requested.add(format)) return
-            load(format, position)
-            submitted += format
+            val units = enabledUnits.filterKeys { it.format == format }
+            if (position == null || units.isEmpty()) {
+                requestedUnits.remove(format)
+                return
+            }
+            val previous = requestedUnits[format].orEmpty()
+            if (units.any { (placement, id) -> previous[placement] != id }) {
+                if (!load(format, position)) return
+                submitted += format
+            }
+            requestedUnits[format] = units
         }
 
         submit(AdFormat.OPEN, "splash".takeIf(enabledPositions::contains))

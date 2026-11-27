@@ -187,13 +187,6 @@ android {
 
 apply(from = rootProject.file("gradle/product-risk-sdk.gradle.kts"))
 
-configurations.configureEach {
-    resolutionStrategy.dependencySubstitution {
-        // 适配器继续使用原版发布包，统一链接到同一个 SDK Core，避免两套库存和重复类。
-        substitute(module("com.remax:ads-core")).using(project(":remax-ads-core"))
-    }
-}
-
 dependencies {
     implementation(files("libs/cloudscan_sdk_5.0.18.20250821.aar"))
     implementation("com.google.android.play:review:2.0.2")

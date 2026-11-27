@@ -1,59 +1,70 @@
 package com.example.aicleanphonestorage.app.ad
 
 import android.app.Activity
-import android.content.Context
-import com.google.android.ump.ConsentRequestParameters
-import com.google.android.ump.UserMessagingPlatform
-import kotlin.coroutines.resume
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
+import android.app.Application
+import android.os.Bundle
+import android.util.Log
+import android.view.ViewTreeObserver
+import androidx.fragment.app.FragmentActivity
+import com.remax.ump.ReMaxUmp
+import java.lang.ref.WeakReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
-/** 所有广告共用 UMP 的请求资格。仅限制准备耗时，已打开的同意表单等用户操作。 */
-internal object ReMaxConsent {
-    private var formInProgress = false
-
-    fun canRequestAds(context: Context): Boolean =
-        UserMessagingPlatform.getConsentInformation(context.applicationContext).canRequestAds()
-
-    suspend fun request(
-        activity: Activity,
-        preparationTimeoutMillis: Long,
-        onCheckStarted: (Boolean) -> Unit,
-        onEligibilityChanged: (Boolean) -> Unit,
-        awaitFormWindow: suspend () -> Boolean,
-    ): Boolean {
-        val consent = UserMessagingPlatform.getConsentInformation(activity.applicationContext)
-        if (formInProgress) return false
-        val ready = withTimeoutOrNull(preparationTimeoutMillis) {
-            suspendCancellableCoroutine { continuation ->
-                fun finish(success: Boolean) {
-                    if (continuation.isActive) continuation.resume(success)
-                }
-                consent.requestConsentInfoUpdate(
-                    activity, ConsentRequestParameters.Builder().build(),
-                    { finish(true) }, { finish(false) },
-                )
-                // SDK 允许使用上一会话的有效同意；检查发出后就能开始加载。
-                onCheckStarted(consent.canRequestAds())
-            }
-        }
-        if (activity.isFinishing || activity.isDestroyed) return false
-        if (ready != true) return consent.canRequestAds()
-        onEligibilityChanged(consent.canRequestAds())
-        // 同意信息可以与通知授权并行刷新，可能出现的 UMP 表单等宿主窗口恢复再展示。
-        if (!awaitFormWindow() || activity.isFinishing || activity.isDestroyed || formInProgress) return false
-        suspendCancellableCoroutine { continuation ->
-            formInProgress = true
-            try {
-                UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) {
-                    formInProgress = false
-                    if (continuation.isActive) continuation.resume(Unit)
-                }
-            } catch (error: RuntimeException) {
-                formInProgress = false
-                throw error
-            }
-        }
-        return consent.canRequestAds()
+/** 在首个有焦点的宿主窗口调用 UMP。授权结果只供广告层使用。 */
+internal object ReMaxConsent : Application.ActivityLifecycleCallbacks {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val eligible = MutableStateFlow(false)
+    val canRequestAds = eligible.asStateFlow()
+    private var host = WeakReference<Activity>(null)
+    private var requesting = false
+    private var completed = false
+    private val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+        if (focused) host.get()?.let(::request)
     }
+
+    override fun onActivityResumed(activity: Activity) {
+        if (completed || activity !is FragmentActivity ||
+            !activity.javaClass.name.startsWith("com.example.aicleanphonestorage.")) return
+        detach()
+        host = WeakReference(activity)
+        activity.window.decorView.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+        request(activity)
+    }
+
+    private fun request(activity: Activity) {
+        if (completed || requesting || !activity.hasWindowFocus() || activity.isFinishing || activity.isDestroyed) return
+        requesting = true
+        scope.launch {
+            try {
+                val result = ReMaxUmp.requestConsent(activity)
+                eligible.value = result.canRequestAds
+                completed = result.error == null
+                Log.d("CleanUMP", "canRequestAds=${result.canRequestAds} errorCode=${result.error?.errorCode}")
+            } catch (error: RuntimeException) {
+                Log.w("CleanUMP", "Consent request failed", error)
+            } finally {
+                requesting = false
+                if (completed) detach()
+                else host.get()?.takeIf { it !== activity }?.let(::request)
+            }
+        }
+    }
+
+    private fun detach() {
+        host.get()?.window?.decorView?.viewTreeObserver?.takeIf { it.isAlive }
+            ?.removeOnWindowFocusChangeListener(focusListener)
+        host.clear()
+    }
+
+    override fun onActivityPaused(activity: Activity) { if (host.get() === activity) detach() }
+    override fun onActivityDestroyed(activity: Activity) { if (host.get() === activity) detach() }
+    override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+    override fun onActivityStarted(activity: Activity) = Unit
+    override fun onActivityStopped(activity: Activity) = Unit
+    override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
 }

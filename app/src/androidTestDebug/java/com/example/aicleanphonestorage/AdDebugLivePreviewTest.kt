@@ -38,7 +38,6 @@ class AdDebugLivePreviewTest {
 
     @Test fun adMobNativeRequestReturnsAnActualSdkOutcomeThroughThePreviewPage() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("adDebugLivePreview") == "true")
-        assumeTrue("Complete the app consent flow before opting into a live ad preview", ReMaxConsent.canRequestAds(context))
         val original = runBlocking { SdkAdDebugSettings.readControls() }
         try {
             runBlocking {
@@ -46,6 +45,10 @@ class AdDebugLivePreviewTest {
                 SdkAdDebugSettings.setGlobalEnabled(true)
             }
             ActivityScenario.launch(AdDebugActivity::class.java).use { scenario ->
+                val allowed = runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(20_000L) { ReMaxConsent.canRequestAds.first { it } }
+                }
+                assumeTrue("Live ad preview requires UMP eligibility", allowed == true)
                 val ready = runBlocking {
                     withTimeout(60_000L) { AdSdkInitializer.state.first {
                         it == AdInitializationState.READY || it == AdInitializationState.FAILED

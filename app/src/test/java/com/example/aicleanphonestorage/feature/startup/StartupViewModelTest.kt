@@ -20,7 +20,7 @@ class StartupViewModelTest {
             val snapshot = requireNotNull(NotificationClickContext.create("local", "Title", "Body", true, "unlock"))
             val model = StartupViewModel(saved, clock = { testScheduler.currentTime }) {}
             model.accept(StartupEntry(NotificationDestination.CLEAN, notification = snapshot))
-            // 不等待语言、权限、consent 或广告；进入启动页即消费，业务路由不受影响。
+            // 不等待语言、权限或广告；进入启动页即消费，业务路由不受影响。
             assertFalse(model.state.value.prepared)
             assertFalse(model.state.value.ready)
             assertEquals(snapshot, model.consumeNotificationEntry())
@@ -34,7 +34,7 @@ class StartupViewModelTest {
             assertNull(restored.consumeNotificationEntry())
             assertEquals(NotificationDestination.CLEAN, restored.entry().destination)
             restored.permissionFinished()
-            restored.consentFinished()
+            restored.startAdPreparation()
             runCurrent()
             restored.adFinished(requireNotNull(restored.beginAd()))
             advanceTimeBy(3_000)
@@ -64,7 +64,7 @@ class StartupViewModelTest {
     }
 
     @Test
-    fun consentInvocationMustFinishBeforeRequestAndKeepsNotificationArrivingWhileSuspended() = runTest {
+    fun adPreparationMustFinishBeforeRequestAndKeepsLatestNotification() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -73,7 +73,7 @@ class StartupViewModelTest {
             vm.accept(StartupEntry(NotificationDestination.NETWORK))
             vm.permissionFinished()
             runCurrent()
-            // 语言、通知权限已结束以及长时间等待都不能越过尚未返回的挂起调用。
+            // 语言和通知权限就绪后，仍需准备开屏库存。
             advanceTimeBy(30_000)
             runCurrent()
             assertTrue(vm.state.value.prepared)
@@ -83,9 +83,9 @@ class StartupViewModelTest {
             assertNull(vm.consume())
 
             vm.accept(StartupEntry(NotificationDestination.LARGE_FILES))
-            vm.consentFinished()
+            vm.startAdPreparation()
             val request = requireNotNull(vm.beginAd())
-            vm.consentFinished() // SDK 重复结束通知不能创建第二次广告或提前结束当前请求。
+            vm.startAdPreparation() // 重复准备不能创建第二次广告或提前结束当前请求。
             assertNull(vm.beginAd())
             assertFalse(vm.state.value.ready)
             vm.adFinished(request)
@@ -99,7 +99,7 @@ class StartupViewModelTest {
 
             // 同一个保留的 ViewModel 接收下一次入口时保留已结束的调用，不再次阻塞广告。
             vm.accept(StartupEntry(NotificationDestination.CLEAN))
-            assertTrue(vm.state.value.consentCompleted)
+            assertTrue(vm.state.value.adPreparationCompleted)
             assertNotNull(vm.beginAd())
         } finally {
             store.clear()
@@ -109,7 +109,7 @@ class StartupViewModelTest {
     }
 
     @Test
-    fun freshProcessRestoreKeepsPendingRouteButRequiresNewConsentInvocation() = runTest {
+    fun freshProcessRestoreKeepsPendingRouteAndPreparesAdsAgain() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -118,7 +118,7 @@ class StartupViewModelTest {
             store.put("original", original)
             original.accept(StartupEntry(NotificationDestination.SCREENSHOTS))
             original.permissionFinished()
-            original.consentFinished()
+            original.startAdPreparation()
             runCurrent()
             assertNotNull(original.beginAd())
 
@@ -128,9 +128,9 @@ class StartupViewModelTest {
             restored.permissionFinished()
             runCurrent()
             assertEquals(NotificationDestination.SCREENSHOTS, restored.entry().destination)
-            assertFalse(restored.state.value.consentCompleted)
+            assertFalse(restored.state.value.adPreparationCompleted)
             assertNull(restored.beginAd())
-            restored.consentFinished()
+            restored.startAdPreparation()
             assertNotNull(restored.beginAd())
         } finally {
             store.clear()
@@ -198,7 +198,7 @@ class StartupViewModelTest {
             val restored = StartupViewModel(SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) }), clock = { testScheduler.currentTime }) {}
             assertTrue(restored.entry().hotStart)
             restored.permissionFinished()
-            restored.consentFinished()
+            restored.startAdPreparation()
             runCurrent()
             val request = requireNotNull(restored.beginAd())
             restored.adFinished(request)
@@ -218,7 +218,7 @@ class StartupViewModelTest {
         try {
             val vm =
                 StartupViewModel(SavedStateHandle(), clock = { testScheduler.currentTime }) {}
-                    .also { it.permissionFinished(); it.consentFinished() }
+                    .also { it.permissionFinished(); it.startAdPreparation() }
             vm.accept(StartupEntry(NotificationDestination.NETWORK))
             runCurrent()
             val request = requireNotNull(vm.beginAd())
@@ -243,7 +243,7 @@ class StartupViewModelTest {
         try {
             val vm =
                 StartupViewModel(SavedStateHandle(), clock = { testScheduler.currentTime }) {}
-                    .also { it.permissionFinished(); it.consentFinished() }
+                    .also { it.permissionFinished(); it.startAdPreparation() }
             vm.accept(StartupEntry(NotificationDestination.HOME))
             runCurrent()
             val request = requireNotNull(vm.beginAd())
@@ -272,7 +272,7 @@ class StartupViewModelTest {
         try {
             val vm =
                 StartupViewModel(SavedStateHandle(), clock = { testScheduler.currentTime }) {}
-                    .also { it.permissionFinished(); it.consentFinished() }
+                    .also { it.permissionFinished(); it.startAdPreparation() }
             vm.accept(StartupEntry(NotificationDestination.CLEAN))
             runCurrent()
             val request = requireNotNull(vm.beginAd())
@@ -296,7 +296,7 @@ class StartupViewModelTest {
         try {
             val vm =
                 StartupViewModel(SavedStateHandle(), clock = { testScheduler.currentTime }) {}
-                    .also { it.permissionFinished(); it.consentFinished() }
+                    .also { it.permissionFinished(); it.startAdPreparation() }
             val store = ViewModelStore().apply { put("startup", vm) }
             runCurrent()
             vm.adFinished(requireNotNull(vm.beginAd()))
@@ -321,7 +321,7 @@ class StartupViewModelTest {
                 StartupViewModel(SavedStateHandle(), clock = { testScheduler.currentTime }) {
                         preparation.await()
                     }
-                    .also { it.permissionFinished(); it.consentFinished() }
+                    .also { it.permissionFinished(); it.startAdPreparation() }
             store.put("startup", vm)
             runCurrent()
             assertNull(vm.beginAd())
@@ -344,7 +344,7 @@ class StartupViewModelTest {
                 StartupViewModel(SavedStateHandle(), clock = { testScheduler.currentTime }) {
                         throw java.io.IOException()
                     }
-                    .also { it.permissionFinished(); it.consentFinished() }
+                    .also { it.permissionFinished(); it.startAdPreparation() }
             runCurrent()
             assertFalse(vm.state.value.ready)
             vm.adFinished(requireNotNull(vm.beginAd()))
@@ -363,7 +363,7 @@ class StartupViewModelTest {
         try {
             val vm =
                 StartupViewModel(SavedStateHandle(), clock = { testScheduler.currentTime }) {}
-                    .also { it.permissionFinished(); it.consentFinished() }
+                    .also { it.permissionFinished(); it.startAdPreparation() }
             vm.accept(StartupEntry(NotificationDestination.PHOTOS))
             runCurrent()
             val request = requireNotNull(vm.beginAd())
@@ -394,7 +394,7 @@ class StartupViewModelTest {
             val saved = SavedStateHandle()
             val first =
                 StartupViewModel(saved, clock = { testScheduler.currentTime }) {}
-                    .also { it.permissionFinished(); it.consentFinished() }
+                    .also { it.permissionFinished(); it.startAdPreparation() }
             store.put("original", first)
             first.accept(StartupEntry(NotificationDestination.UNUSED_FILES))
             runCurrent()
@@ -402,7 +402,7 @@ class StartupViewModelTest {
             val copy = SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) })
             val restored =
                 StartupViewModel(copy, clock = { testScheduler.currentTime }) {}
-                    .also { it.permissionFinished(); it.consentFinished() }
+                    .also { it.permissionFinished(); it.startAdPreparation() }
             store.put("restored", restored)
             runCurrent()
             assertEquals(NotificationDestination.UNUSED_FILES, restored.entry().destination)
@@ -421,7 +421,7 @@ class StartupViewModelTest {
         try {
             val vm =
                 StartupViewModel(SavedStateHandle(), clock = { testScheduler.currentTime }) {}
-                    .also { it.permissionFinished(); it.consentFinished() }
+                    .also { it.permissionFinished(); it.startAdPreparation() }
             val store = ViewModelStore().apply { put("startup", vm) }
             runCurrent()
             val request = requireNotNull(vm.beginAd())
@@ -439,7 +439,7 @@ class StartupViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val vm = StartupViewModel(SavedStateHandle(), clock = { testScheduler.currentTime }) {}
-            vm.consentFinished()
+            vm.startAdPreparation()
             vm.accept(StartupEntry(NotificationDestination.NETWORK))
             runCurrent()
             advanceTimeBy(10_000)
@@ -466,7 +466,7 @@ class StartupViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val vm = StartupViewModel(SavedStateHandle(), clock = { testScheduler.currentTime }) {}
-            vm.consentFinished()
+            vm.startAdPreparation()
             vm.accept(StartupEntry(NotificationDestination.NETWORK))
             runCurrent()
             // 模拟多次拒绝和系统设置页内停留；此时广告尚未请求。

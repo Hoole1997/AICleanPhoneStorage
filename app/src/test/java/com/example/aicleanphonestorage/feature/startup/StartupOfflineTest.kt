@@ -18,7 +18,7 @@ class StartupOfflineTest {
         try {
             vm.accept(StartupEntry(NotificationDestination.SCREENSHOTS))
             vm.permissionFinished()
-            vm.consentFinished()
+            vm.startAdPreparation()
             vm.visibilityChanged(true)
             runCurrent()
             block(vm)

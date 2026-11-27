@@ -42,13 +42,12 @@ internal fun FragmentActivity.loadNative(
 private suspend fun FragmentActivity.showNative(position: String, container: ViewGroup): Boolean {
     val slot = withTimeoutOrNull(PLACEMENT_WAIT) {
         val native = awaitAds(position)?.native(position) ?: return@withTimeoutOrNull null
-        native.load()
         if (native.awaitPresentableInventory() && awaitAdWindow(container)) native else null
     } ?: return false
 
     currentCoroutineContext().ensureActive()
     if (!canPresentAdIn(container) || !canRequestAdsAt(position)) return false
-    return slot.show(this, container, AdConfiguration.NATIVE_STYLE, DeviceRiskRuntime.blockedPlatforms.value, object : ShowListener {
+    return slot.show(this, container, AdConfiguration.NATIVE_STYLE, object : ShowListener {
         override fun onError(reason: String) {
             // SDK 替换旧广告也会触发释放回调。容器的主动释放由页面协调器管理。
             if (reason != "released_before_impression") container.visibility = View.GONE
@@ -63,7 +62,6 @@ internal fun FragmentActivity.loadInterstitial(positionName: String, call: (Bool
                 ?: return@withTimeoutOrNull null
             if (!awaitAdWindow()) return@withTimeoutOrNull null
             if (!interstitial.isReady()) loading.show()
-            interstitial.load()
             if (!interstitial.awaitPresentableInventory()) return@withTimeoutOrNull null
             loading.hide()
             if (awaitAdWindow()) interstitial else null
@@ -103,9 +101,9 @@ private suspend fun FragmentActivity.showSplash(
     val slot = awaitAds(position)?.appOpen(position) ?: return false
     val ready = if (hotStart) {
         DeviceRiskRuntime.awaitInitialDecision()
-        slot.isReadyForShow(DeviceRiskRuntime.blockedPlatforms.value)
+        slot.isReady()
     } else {
-        // 冷启动由并行准备任务发起加载，这里只等待由风控允许展示的现有库存。
+        // 冷启动优先复用预加载库存，未就绪时订阅 SDK 加载结果。
         slot.awaitPresentableInventory()
     }
     if (!ready || !awaitAdWindow() || !canRequestAdsAt(position)) return false
@@ -126,4 +124,4 @@ internal fun isAdSlotEnabled(positionName: String): Boolean {
 }
 
 private fun FragmentActivity.canRequestAdsAt(position: String) =
-    ReMaxConsent.canRequestAds(this) && isAdSlotEnabled(position)
+    ReMaxConsent.canRequestAds.value && isAdSlotEnabled(position)

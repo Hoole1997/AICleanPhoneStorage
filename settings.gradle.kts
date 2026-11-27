@@ -16,15 +16,15 @@ pluginManagement {
 plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
-// 私有依赖凭据仅从被 Git 忽略的本机配置或 CI 环境读取。
+// 私有依赖凭据仅从本机配置、用户 Gradle 属性或 CI 环境读取。
 val privateRepositoryProperties = Properties().apply {
     val propertiesFile = file("local.properties")
     if (propertiesFile.isFile) propertiesFile.inputStream().use { load(it) }
 }
 val packagesUser = privateRepositoryProperties.getProperty("github.user")
-    ?: System.getenv("GH_PACKAGES_USER") ?: System.getenv("GITHUB_ACTOR")
+    ?: System.getenv("GH_PACKAGES_USER") ?: System.getenv("GITHUB_ACTOR") ?: providers.gradleProperty("gpr.user").orNull
 val packagesToken = privateRepositoryProperties.getProperty("github.token")
-    ?: System.getenv("GH_PACKAGES_TOKEN") ?: System.getenv("GITHUB_TOKEN")
+    ?: System.getenv("GH_PACKAGES_TOKEN") ?: System.getenv("GITHUB_TOKEN") ?: providers.gradleProperty("gpr.key").orNull
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
@@ -93,7 +93,3 @@ include(":app")
 include(":notification")
 
 include(":metrics")
-
-// SDK Core 的加载与展示策略独立，所有渠道共用这一份源码。
-include(":remax-ads-core")
-project(":remax-ads-core").projectDir = file("sdk/remax-ads-core")

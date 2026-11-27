@@ -118,7 +118,7 @@ class LocalRiskRestrictionDeviceTest {
                 bridge.apply(DeviceRiskSnapshot(DeviceRiskSignal.entries.toSet()))
                 awaitPolicy(bridge, DeviceRiskSignal.entries.associateWith { 1 })
                 assertPlatforms(Platform.entries.toSet())
-                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
                 try {
                     val detector = DeviceRiskCoordinator(
                         scope = scope,
@@ -149,7 +149,7 @@ class LocalRiskRestrictionDeviceTest {
         initial: DeviceAdRiskConfig,
         test: suspend (DeviceRiskPolicyBridge, MutableStateFlow<DeviceAdRiskConfig>, List<Event>) -> Unit,
     ) {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val config = MutableStateFlow(initial)
         val events = CopyOnWriteArrayList<Event>()
         val telemetry = DeviceRiskTelemetry(eventSink = { name, params ->
@@ -162,7 +162,7 @@ class LocalRiskRestrictionDeviceTest {
             test(bridge, config, events)
         } finally {
             // 释放本测试实例的限制与桥接协程，无需修改生产配置。
-            bridge.releaseForUnavailable()
+            withContext(Dispatchers.Main.immediate) { bridge.releaseForUnavailable() }
             try { withTimeout(2_000L) { bridge.awaitSynchronized() } }
             finally { scope.cancel() }
             assertPlatforms(emptySet())
@@ -226,12 +226,12 @@ private class InMemoryReMaxGate(context: Context) {
 
     fun updateRestriction(platform: Platform, restricted: Boolean): Boolean {
         blocked.update { current -> if (restricted) current + platform else current - platform }
+        sdk.blockPlatforms(blocked.value)
         return true
     }
 
     suspend fun readyPlatforms(): Set<Platform> = withContext(Dispatchers.Main.immediate) {
-        val snapshot = blocked.value
-        slots.filterValues { it.isReadyForShow(snapshot) }.keys
+        slots.filterValues { it.isReady() }.keys
     }
 
     private fun testPlacement(platform: Platform) = "risk_fixture_${platform.name}"

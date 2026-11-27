@@ -1,7 +1,6 @@
 package com.example.aicleanphonestorage.app.ad
 
 import android.app.Application
-import android.content.Context
 import android.util.Log
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -41,7 +40,6 @@ internal object AdSdkInitializer {
         private set
     private var debugBlockedPlatforms: Set<Platform> = emptySet()
     private val paid = MutableStateFlow(false)
-    private val consentReady = MutableStateFlow(false)
     private val warmup = AdInventoryWarmup()
     private val appliedConfig = MutableStateFlow(0L)
     private val remoteRevision = MutableStateFlow(0L)
@@ -72,7 +70,7 @@ internal object AdSdkInitializer {
                 telemetryReady.complete(ready)
             }
         }
-        DeviceRiskRuntime.initialize(application, telemetryReady)
+        DeviceRiskRuntime.initialize(application, telemetryReady, ::applyPlatformRestrictions)
         scope.launch {
             try {
                 withTimeoutOrNull(5_000L) { telemetryReady.await() }
@@ -106,22 +104,23 @@ internal object AdSdkInitializer {
                         }
                     }
                 })
-                val initialPaid = paid.value
+                var appliedPaid = paid.value
                 val sdk = remote.initialize(
-                    base, ReMaxEventSink(application), paid = initialPaid,
+                    base, ReMaxEventSink(application), paid = appliedPaid,
                     renderers = mapOf(AdConfiguration.NATIVE_STYLE to ReMaxNativeRenderer),
                 )
                 ads = sdk
-                if (debugBlockedPlatforms.isNotEmpty()) sdk.blockPlatforms(debugBlockedPlatforms)
+                applyPlatformRestrictions(DeviceRiskRuntime.blockedPlatforms.value)
                 current.value = AdInitializationState.READY
                 Log.i(TAG, "SDK initialization: READY ReMax ${ReMax.VERSION}")
-                startWarmup(application, sdk)
+                startWarmup(sdk)
                 // 回调可能在初始化过程中到达，收集最新版本也覆盖该时间段。
                 combine(remoteRevision, paid) { revision, channel -> revision to channel }.collect { (revision, channel) ->
                     try {
                         if (revision > 0) remote.apply(sdk, base, channel)
-                        else if (channel != initialPaid) remote.refresh(sdk, base, channel)
+                        else if (channel != appliedPaid) remote.refresh(sdk, base, channel)
                         else return@collect
+                        appliedPaid = channel
                         appliedConfig.value++
                     }
                     catch (cancelled: CancellationException) { throw cancelled }
@@ -138,20 +137,16 @@ internal object AdSdkInitializer {
         }
     }
 
-    fun onStartupConsentResolved(allowed: Boolean) {
-        consentReady.value = allowed
-    }
-
-    private fun startWarmup(application: Application, sdk: ReMax) {
+    private fun startWarmup(sdk: ReMax) {
         scope.launch {
             ProcessLifecycleOwner.get().lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                // 远程配置晚于初始化时，重新评估尚未提交的类型。回前台不会重发已经提交的类型。
-                combine(consentReady, appliedConfig) { allowed, _ -> allowed }.collectLatest { allowed ->
+                // 远程配置晚于初始化时，重新评估各类型的可用单元。回前台沿用已请求的库存。
+                combine(ReMaxConsent.canRequestAds, appliedConfig) { allowed, _ -> allowed }.collectLatest { allowed ->
                     if (!allowed) return@collectLatest
                     // 让启动页先处理已就绪状态，再调度 SDK 自己的异步库存加载。
                     yield()
                     currentCoroutineContext().ensureActive()
-                    if (!ReMaxConsent.canRequestAds(application)) return@collectLatest
+                    if (!ReMaxConsent.canRequestAds.value) return@collectLatest
                     requestWarmup(sdk)
                 }
             }
@@ -159,25 +154,21 @@ internal object AdSdkInitializer {
     }
 
     /** UMP 当前资格允许时提交各类型预请求。开屏展示阶段观察已有库存。 */
-    suspend fun prepareColdStartup(context: Context, awaitForeground: suspend () -> Unit): Boolean {
-        try {
-            val sdk = awaitReady() ?: return false
-            // 全新安装可能先拿到本地默认配置。给首份远端配置机会，缺省点位仍关闭。
-            if (sdk.config.slots == null) appliedConfig.first { it > 0 }
-            awaitForeground()
-            currentCoroutineContext().ensureActive()
-            if (!ReMaxConsent.canRequestAds(context)) return false
+    suspend fun prepareColdStartup(awaitForeground: suspend () -> Unit): Boolean {
+        if (!ReMaxConsent.canRequestAds.value) return false
+        val sdk = awaitReady() ?: return false
+        // 全新安装可能先拿到本地默认配置。给首份远端配置机会，缺省点位仍关闭。
+        if (sdk.config.slots == null) appliedConfig.first { it > 0 }
+        awaitForeground()
+        currentCoroutineContext().ensureActive()
+        if (!ReMaxConsent.canRequestAds.value) return false
 
-            val submitted = requestWarmup(sdk)
-            if (!isAdSlotEnabled("splash")) return false
-            val slot = sdk.appOpen("splash")
-            if (AdFormat.OPEN !in submitted && !slot.isReady()) slot.load()
-            Log.d(TAG, "Startup splash: early request dispatched")
-            return true
-        } finally {
-            // 之后仍可以用同一个预加载器处理迟到的配置或其他尚未启用的类型。
-            onStartupConsentResolved(ReMaxConsent.canRequestAds(context))
-        }
+        val submitted = requestWarmup(sdk)
+        if (!isAdSlotEnabled("splash")) return false
+        val slot = sdk.appOpen("splash")
+        if (AdFormat.OPEN !in submitted && !slot.isReady()) slot.load()
+        Log.d(TAG, "Startup splash: early request dispatched")
+        return true
     }
 
     private fun requestWarmup(sdk: ReMax): Set<AdFormat> = warmup.request(sdk.config) { format, position ->
@@ -189,8 +180,10 @@ internal object AdSdkInitializer {
                 AdFormat.REWARDED -> sdk.rewarded(position)
             }.load()
             Log.d(TAG, "Ad warmup requested: format=${format.wire} slot=$position")
+            true
         } catch (error: RuntimeException) {
             Log.w(TAG, "Ad warmup failed: format=${format.wire} slot=$position", error)
+            false
         }
     }
 
@@ -203,8 +196,12 @@ internal object AdSdkInitializer {
         val blocked = platforms.toSet()
         if (blocked == debugBlockedPlatforms) return
         debugBlockedPlatforms = blocked
-        // 调试来源切换仍配置 SDK 的全局开关；设备风控的快照只传给展示入口。
-        ads?.blockPlatforms(blocked)
+        applyPlatformRestrictions(DeviceRiskRuntime.blockedPlatforms.value)
+    }
+
+    // ReMax 替换整组屏蔽平台。XM、调试筛选和 SDK 初始化均在主线程使用同一出口。
+    private fun applyPlatformRestrictions(riskBlocked: Set<Platform>) {
+        ads?.blockPlatforms(riskBlocked + debugBlockedPlatforms)
     }
 
     private fun refreshConfiguration(application: Application) {

@@ -24,7 +24,7 @@ import kotlinx.coroutines.yield
 internal class HotStartAdCoordinator(
     private val application: Application,
     private val process: Lifecycle = ProcessLifecycleOwner.get().lifecycle,
-    private val eligible: suspend () -> Boolean = { HotStartAdEligibility.allowed(application) },
+    private val eligible: suspend () -> Boolean = { HotStartAdEligibility.allowed() },
     private val blocked: () -> Boolean = { ForegroundTransitionGuard.blocked },
     private val open: (Activity) -> Unit = { it.startActivity(StartupNavigation.hotIntent(it)) },
 ) : Application.ActivityLifecycleCallbacks, DefaultLifecycleObserver, AutoCloseable {

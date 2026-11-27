@@ -33,10 +33,8 @@ class StartupAdPreparationTest {
             true
         }) { vm ->
             vm.loadingVisibilityChanged(true)
-            vm.consentCheckStarted(allowAds = false)
-            assertTrue(vm.state.value.startupRequestsStarted)
+            vm.startAdPreparation()
             vm.visibilityChanged(false) // 系统通知弹窗让宿主暂停但仍停在 STARTED。
-            vm.consentEligibilityChanged(allowAds = true)
             runCurrent()
 
             assertEquals(1, requests)
@@ -47,36 +45,7 @@ class StartupAdPreparationTest {
     }
 
     @Test
-    fun revokedCachedConsentDoesNotUseTheLoadBudgetWhileWaitingForNewConsent() {
-        var requests = 0
-        test(prepareColdAds = { awaitForeground ->
-            awaitForeground()
-            requests++
-            true
-        }) { vm ->
-            vm.consentCheckStarted(allowAds = true)
-            runCurrent()
-
-            vm.consentEligibilityChanged(allowAds = false)
-            runCurrent()
-            advanceTimeBy(11_000)
-            runCurrent()
-            assertTrue(vm.state.value.startupRequestsStarted)
-            assertFalse(vm.state.value.adPreparationCompleted)
-            assertEquals(0, requests)
-
-            vm.loadingVisibilityChanged(true)
-            vm.visibilityChanged(true)
-            vm.permissionFinished()
-            vm.consentFinished(allowAds = true)
-            runCurrent()
-            assertEquals(1, requests)
-            assertTrue(vm.state.value.adPreparationCompleted)
-        }
-    }
-
-    @Test
-    fun dispatchOpensPermissionWhileConsentAndInventoryArePending() {
+    fun preparationAndPermissionAreIndependent() {
         val inventory = CompletableDeferred<Boolean>()
         var loads = 0
         test(prepareColdAds = { awaitForeground ->
@@ -87,19 +56,14 @@ class StartupAdPreparationTest {
             vm.loadingVisibilityChanged(true)
             vm.visibilityChanged(true)
             assertEquals(0, loads)
-            assertFalse(vm.state.value.startupRequestsStarted)
 
-            vm.consentCheckStarted(allowAds = true)
-            assertTrue(vm.state.value.startupRequestsStarted)
-            assertFalse(vm.state.value.consentCompleted)
+            vm.startAdPreparation()
             runCurrent()
             assertEquals(1, loads)
             assertFalse(vm.state.value.adPreparationCompleted)
             assertFalse(vm.state.value.permissionCompleted)
             assertNull(vm.beginAd())
 
-            vm.consentFinished()
-            vm.consentFinished()
             runCurrent()
             assertEquals(1, loads)
             inventory.complete(true)
@@ -115,45 +79,13 @@ class StartupAdPreparationTest {
     }
 
     @Test
-    fun permissionCanCompleteBeforeConsentEligibilityChangesAndConsentFinishes() {
-        var loads = 0
-        test(prepareColdAds = { awaitForeground ->
-            awaitForeground()
-            loads++
-            true
-        }) { vm ->
-            vm.loadingVisibilityChanged(true)
-            vm.visibilityChanged(true)
-            vm.consentCheckStarted(allowAds = false)
-            assertTrue(vm.state.value.startupRequestsStarted)
-            vm.permissionFinished()
-            runCurrent()
-            assertEquals(0, loads)
-            assertFalse(vm.state.value.consentCompleted)
-            assertNull(vm.beginAd())
-
-            vm.consentEligibilityChanged(allowAds = true)
-            runCurrent()
-            assertEquals(1, loads)
-            assertTrue(vm.state.value.adPreparationCompleted)
-            assertNull(vm.beginAd())
-
-            vm.consentFinished(allowAds = true)
-            runCurrent()
-            assertEquals(1, loads)
-            assertNotNull(vm.beginAd())
-        }
-    }
-
-    @Test
-    fun consentAndPermissionResultsDoNotSkipPendingInventory() {
+    fun permissionResultDoesNotSkipPendingInventory() {
         val inventory = CompletableDeferred<Boolean>()
         test(prepareColdAds = { inventory.await() }) { vm ->
             vm.loadingVisibilityChanged(true)
             vm.visibilityChanged(true)
-            vm.consentCheckStarted(allowAds = true)
+            vm.startAdPreparation()
             vm.permissionFinished()
-            vm.consentFinished()
             runCurrent()
             assertFalse(vm.state.value.adPreparationCompleted)
             assertNull(vm.beginAd())
@@ -172,7 +104,7 @@ class StartupAdPreparationTest {
             loads++
             true
         }) { vm ->
-            vm.consentCheckStarted(allowAds = true)
+            vm.startAdPreparation()
             advanceTimeBy(1_500)
             runCurrent()
             assertEquals(0, loads)
@@ -207,8 +139,7 @@ class StartupAdPreparationTest {
             vm.loadingVisibilityChanged(true)
             vm.visibilityChanged(true)
             vm.networkChanged(StartupNetworkState.OFFLINE)
-            vm.consentCheckStarted(allowAds = true)
-            vm.consentFinished()
+            vm.startAdPreparation()
             runCurrent()
             advanceTimeBy(2_000)
             vm.loadingVisibilityChanged(false)
@@ -238,8 +169,7 @@ class StartupAdPreparationTest {
         test(prepareColdAds = { awaitCancellation() }) { vm ->
             vm.loadingVisibilityChanged(true)
             vm.visibilityChanged(true)
-            vm.consentCheckStarted(allowAds = true)
-            vm.consentFinished()
+            vm.startAdPreparation()
             advanceTimeBy(vm.adWaitMillis - 1)
             runCurrent()
             assertFalse(vm.state.value.adPreparationCompleted)
@@ -250,40 +180,18 @@ class StartupAdPreparationTest {
         }
 
     @Test
-    fun preparationFailureStillRequiresFinalConsentToRoute() =
+    fun preparationFailureAllowsRouteWithoutConsentCallback() =
         test(prepareColdAds = { error("Test preparation failure") }) { vm ->
             vm.loadingVisibilityChanged(true)
             vm.visibilityChanged(true)
-            vm.consentCheckStarted(allowAds = true)
+            vm.startAdPreparation()
             vm.permissionFinished()
             runCurrent()
             assertTrue(vm.state.value.adPreparationCompleted)
-            assertFalse(vm.state.value.consentCompleted)
             assertNull(vm.beginAd())
-            assertNull(vm.consume())
-
-            vm.consentFinished()
             runCurrent()
             assertEquals(NotificationDestination.HOME, vm.consume()?.destination)
         }
-
-    @Test
-    fun disallowedConsentDoesNotLoadOrDelayPermissionGate() {
-        var loads = 0
-        test(prepareColdAds = {
-            loads++
-            true
-        }) { vm ->
-            vm.loadingVisibilityChanged(true)
-            vm.visibilityChanged(true)
-            vm.consentCheckStarted(allowAds = false)
-            assertTrue(vm.state.value.startupRequestsStarted)
-            vm.consentFinished(allowAds = false)
-            runCurrent()
-            assertEquals(0, loads)
-            assertPreparationSkipped(vm)
-        }
-    }
 
     @Test
     fun timeSpentLoadingReducesPresentationBudgetButPermissionTimeDoesNot() =
@@ -294,8 +202,7 @@ class StartupAdPreparationTest {
         }) { vm ->
             vm.loadingVisibilityChanged(true)
             vm.visibilityChanged(true)
-            vm.consentCheckStarted(allowAds = true)
-            vm.consentFinished()
+            vm.startAdPreparation()
             runCurrent()
             // 权限窗口可在开屏仍加载时覆盖宿主。计入加载耗时，不计入加载结束后的权限等待。
             vm.loadingVisibilityChanged(false)
@@ -324,7 +231,6 @@ class StartupAdPreparationTest {
         }
 
     private fun assertPreparationSkipped(vm: StartupViewModel) {
-        assertTrue(vm.state.value.startupRequestsStarted)
         assertTrue(vm.state.value.adPreparationCompleted)
         assertTrue(vm.state.value.adCompleted)
         assertFalse(vm.state.value.permissionCompleted)

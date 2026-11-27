@@ -24,14 +24,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-/** 等待已经开始的加载。设备风控在这里决定哪些已加载的广告可展示。 */
+/** 首次风控决策生效后，使用 SDK 的当前平台资格检查或请求库存。 */
 @MainThread
 internal suspend fun AdSlot.awaitPresentableInventory(): Boolean {
     DeviceRiskRuntime.awaitInitialDecision()
-    val excluded = DeviceRiskRuntime.blockedPlatforms.value
-    if (isReadyForShow(excluded)) return true
-    // 取消页面的展示等待，SDK 仍可继续加载其他页面共用的库存。
-    return awaitLoadState { observeReadyForShow(excluded, it) }
+    return isReady() || awaitInventory()
 }
 
 @MainThread
@@ -66,7 +63,7 @@ private var fullscreenInProgress = false
 internal fun publishFullscreenClose(event: String, attributes: Map<String, Any>) {
     if (event != Event.CLOSE.wire || attributes["ad_format"] == AdFormat.NATIVE.wire) return
     val sessionId = attributes["session_id"] as? String ?: return
-    // 已发布的 alpha01 AAR 会发 ad_close，但优化掉了 onClose 的调用。
+    // 兼容只通过 ad_close 事件通知关闭的适配器。
     // 等 SDK 处理完当前关闭消息。正常回调若先完成，事件不会重复续接。
     fullscreenCloseHandler.post { fullscreenCloses.tryEmit(sessionId) }
 }
@@ -101,7 +98,7 @@ internal suspend fun AdSlot.awaitFullscreen(
         // show() 可能同步触发回调或重入 onPause。只有 Submitted 才终止提交前的等待期限。
         var accepted = false
         val result = try {
-            show(activity, DeviceRiskRuntime.blockedPlatforms.value, object : ShowListener {
+            show(activity, object : ShowListener {
                 override fun onImpression(value: Money) {
                     Log.d("CleanAds", "Fullscreen impression: slot=$position")
                 }

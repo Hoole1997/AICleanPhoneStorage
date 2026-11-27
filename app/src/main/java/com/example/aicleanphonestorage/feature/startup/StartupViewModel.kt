@@ -35,9 +35,6 @@ internal data class StartupEntry(
 internal data class StartupState(
     val prepared: Boolean = false,
     val permissionCompleted: Boolean = false,
-    val startupRequestsStarted: Boolean = false,
-    /** 只表示启动页的 consent 挂起调用已结束，不表示 allowed，也不保存用户授权凭据。 */
-    val consentCompleted: Boolean = false,
     /** SDK 已完成前置接线并提交加载，或本轮无需加载。 */
     val adPreparationCompleted: Boolean = false,
     val adCompleted: Boolean = false,
@@ -48,14 +45,14 @@ internal data class StartupState(
     val retentionAllowed: Boolean? = false,
 ) {
     val ready: Boolean
-        get() = prepared && permissionCompleted && consentCompleted && adPreparationCompleted && adCompleted && minimumStayComplete
+        get() = prepared && permissionCompleted && adPreparationCompleted && adCompleted && minimumStayComplete
 }
 
 internal enum class StartupAdWaitEnd { OFFLINE, TIME_LIMIT, HOST_PAUSED }
 
 internal data class StartupAdWaitDeadline(val requestId: Long, val reason: StartupAdWaitEnd)
 
-/** 冷启动并行处理 UMP、广告准备与通知权限；全屏展示在窗口恢复后提交。 */
+/** 冷启动协调广告准备与通知权限；全屏展示在窗口恢复后提交。 */
 internal class StartupViewModel(
     private val saved: SavedStateHandle,
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
@@ -74,7 +71,6 @@ internal class StartupViewModel(
     private val visible = MutableStateFlow(false)
     private val loadingVisible = MutableStateFlow(false)
     private val network = MutableStateFlow(StartupNetworkState.UNKNOWN)
-    private val adRequestAllowed = MutableStateFlow(false)
     private var coldPreparationJob: Job? = null
     private var coldPreparationElapsedMillis = 0L
     private var submitted = false
@@ -130,8 +126,6 @@ internal class StartupViewModel(
                 StartupState(
                     prepared = current.value.prepared,
                     permissionCompleted = current.value.permissionCompleted,
-                    startupRequestsStarted = current.value.startupRequestsStarted,
-                    consentCompleted = current.value.consentCompleted,
                     adPreparationCompleted = current.value.adPreparationCompleted,
                     newUserFlow = if (resolveNewUserFlow == null) false else null,
                     retentionAllowed = if (resolveRetention == null) false else null,
@@ -174,54 +168,19 @@ internal class StartupViewModel(
         if (!cleared) current.value = current.value.copy(permissionCompleted = true)
     }
 
-    fun consentCheckStarted(allowAds: Boolean) {
-        if (cleared || current.value.consentCompleted) return
-        adRequestAllowed.value = allowAds
-        scheduleColdAdPreparation()
-        current.value = current.value.copy(startupRequestsStarted = true)
-    }
-
-    fun consentEligibilityChanged(allowAds: Boolean) {
-        if (!cleared && !current.value.consentCompleted) adRequestAllowed.value = allowAds
-    }
-
-    fun consentFinished(allowAds: Boolean = true) {
-        if (cleared || current.value.consentCompleted) return
-        adRequestAllowed.value = allowAds
-        if (allowAds) {
-            scheduleColdAdPreparation()
-            current.value = current.value.copy(startupRequestsStarted = true, consentCompleted = true)
-        } else {
-            coldPreparationJob?.cancel()
-            skipAd()
-            current.value = current.value.copy(
-                startupRequestsStarted = true,
-                consentCompleted = true,
-                adPreparationCompleted = true,
-            )
-        }
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private fun scheduleColdAdPreparation() {
-        if (current.value.adPreparationCompleted || coldPreparationJob?.isActive == true) return
+    fun startAdPreparation() {
+        if (cleared || current.value.consumed || current.value.adPreparationCompleted || coldPreparationJob?.isActive == true) return
         val preparation = prepareColdAds
         if (entry().hotStart || preparation == null) {
             current.value = current.value.copy(adPreparationCompleted = true)
             return
         }
-        // 与 UMP 检查同时排队，只有 SDK 给出广告请求资格时才实际加载。ViewModel 跨活动重建保留本轮任务。
         coldPreparationJob = viewModelScope.launch {
-            val (requested, elapsed) = adRequestAllowed.transformLatest { allowed ->
-                if (allowed) {
-                    val startedAt = clock()
-                    val requested = try { prepareColdAdsWithinBudget(preparation) }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { false }
-                    emit(requested to (clock() - startedAt).coerceIn(0L, adWaitMillis))
-                }
-            }.first()
-            // UMP 收回旧会话资格时取消还没提交的准备。等待用户填写新表单不会消耗广告预算。
+            val startedAt = clock()
+            val requested = try { prepareColdAdsWithinBudget(preparation) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { false }
+            val elapsed = (clock() - startedAt).coerceIn(0L, adWaitMillis)
             coldPreparationElapsedMillis = elapsed
             if (!requested || elapsed >= adWaitMillis) skipAd()
             current.value = current.value.copy(adPreparationCompleted = true)
@@ -236,7 +195,7 @@ internal class StartupViewModel(
             val preload = async {
                 prepare {
                     // 通知系统弹窗可让宿主暂停，STARTED 的页面仍可继续后台广告请求。
-                    combine(loadingVisible, adRequestAllowed) { foreground, allowed -> foreground && allowed }.first { it }
+                    loadingVisible.first { it }
                 }
             }
             val offline = async {
@@ -271,7 +230,6 @@ internal class StartupViewModel(
         !cleared &&
             current.value.prepared &&
             current.value.permissionCompleted &&
-            current.value.consentCompleted &&
             current.value.adPreparationCompleted &&
             !current.value.consumed &&
             !current.value.adCompleted &&

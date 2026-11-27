@@ -205,7 +205,7 @@ class FirebaseRevenueReporter : RevenueAdReporter {
             
             // 创建Bundle参数
             val bundle = Bundle().apply {
-                putString(FirebaseAnalytics.Param.AD_PLATFORM, "Admob")
+                putString(FirebaseAnalytics.Param.AD_PLATFORM, adRevenueData.platform)
                 putString(FirebaseAnalytics.Param.AD_SOURCE, adRevenueData.adRevenueNetwork)
                 putString(FirebaseAnalytics.Param.AD_FORMAT, adRevenueData.adFormat)
                 putString(FirebaseAnalytics.Param.AD_UNIT_NAME, adRevenueData.adRevenueUnit)
