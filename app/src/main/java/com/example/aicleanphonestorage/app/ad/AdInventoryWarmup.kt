@@ -10,8 +10,7 @@ internal class AdInventoryWarmup {
 
     fun request(config: AdConfig, load: (AdFormat, String) -> Boolean): Set<AdFormat> {
         val submitted = mutableSetOf<AdFormat>()
-        val slots = config.slots.orEmpty()
-        val enabledPositions = slots.filterValues { it }.keys
+        val enabledPositions = config.slots.orEmpty().keys.filter(config::allowsBusinessPosition)
         val enabledUnits = config.units.filter { (placement, id) ->
             id.isNotBlank() && placement.platform in config.priority && config.enabled[placement] != false
         }

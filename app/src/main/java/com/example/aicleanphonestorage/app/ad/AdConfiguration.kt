@@ -36,12 +36,11 @@ internal object AdConfiguration {
             platform(Platform.MAX, BuildConfig.MAX_SPLASH_ID, BuildConfig.MAX_INTERSTITIAL_ID,
                 BuildConfig.MAX_NATIVE_ID, BuildConfig.MAX_REWARDED_ID)
         }.filterValues(String::isNotBlank),
-        // Slot 开关只由业务 isAdSlotEnabled 判断（AdExt.kt），SDK 内置门槛保持关闭，不要改为 true。
-        // 两者读取同一份 ad_slot_switch（config.slots），未配置的位置在业务侧视为关闭。
-        // 1. 关闭的位置须在业务侧提前退出：SDK 门槛会让 load 挂起等待配置，
-        //    展示等待要到 5 秒超时才结束，插屏期间还会先显示加载弹窗。
-        // 2. 调试预览使用固定位置 debug_ad_preview，不在线上开关中，需绕过 SDK 门槛。
-        // config-remote 合并线上配置时保留此值，线上无法重新打开 SDK 门槛。
+        // 业务在预热、展示等待及提交前检查同一份位置配置，关闭的入口可提前退出并记录原因。
+        // 调试预览直接调用 SDK，允许使用线上未配置的 debug_ad_preview。
         applySlotSwitch = false,
     )
 }
+
+/** 正式业务位置须在当前渠道的配置中明确开启。 */
+internal fun AdConfig.allowsBusinessPosition(position: String): Boolean = slots?.get(position) == true

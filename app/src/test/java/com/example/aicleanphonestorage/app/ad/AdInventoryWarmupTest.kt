@@ -5,10 +5,23 @@ import com.remax.ads.AdFormat
 import com.remax.ads.Placement
 import com.remax.ads.Platform
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AdInventoryWarmupTest {
     private val units = AdFormat.entries.associate { Placement(Platform.ADMOB, it) to "fixture" }
+
+    @Test
+    fun appOwnsSlotDecisionsAndOnlyExplicitlyEnabledPositionsCanRun() {
+        val base = AdConfiguration.base
+        assertFalse(base.applySlotSwitch)
+        val current = base.copy(slots = mapOf("splash" to true, "home" to false))
+        assertTrue(current.allowsBusinessPosition("splash"))
+        assertFalse(current.allowsBusinessPosition("home"))
+        assertFalse(current.allowsBusinessPosition("missing"))
+        assertFalse(current.copy(slots = null).allowsBusinessPosition("splash"))
+    }
 
     @Test
     fun eachEnabledFormatRequestsSharedInventoryOnce() {
