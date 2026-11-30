@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="debug_log_title">Logcat 日志收集</string>
+    <string name="debug_log_enabled">收集应用日志</string>
+    <string name="debug_log_capture_starting">正在准备日志收集…</string>
+    <string name="debug_log_capture_off">日志收集已关闭。</string>
+    <string name="debug_log_capture_recording">正在记录本应用的 Logcat 日志。</string>
+    <string name="debug_log_capture_failed">日志收集中断。关闭后重新开启可重试。</string>
+    <string name="debug_log_export">导出日志</string>
+    <string name="debug_log_export_running">正在导出日志…</string>
+    <string name="debug_log_export_done">日志已导出。</string>
+    <string name="debug_log_export_empty">暂无可导出的日志。</string>
+    <string name="debug_log_export_failed">无法导出日志。</string>
+</resources>

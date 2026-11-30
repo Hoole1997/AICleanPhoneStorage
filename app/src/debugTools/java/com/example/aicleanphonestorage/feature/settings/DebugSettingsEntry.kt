@@ -1,14 +1,18 @@
 package com.example.aicleanphonestorage.feature.settings
 
+import android.app.Application
 import android.content.Intent
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
 import com.example.aicleanphonestorage.R
+import com.example.aicleanphonestorage.feature.settings.logcapture.DebugLogCapture
 import com.google.android.material.card.MaterialCardView
 
 /** 与正式设置卡片分离，复用已提取的设置原版图标；本文件仅进入可调试的 buildType。 */
 internal object DebugSettingsEntry {
+    fun initialize(application: Application) { DebugLogCapture.get(application) }
+
     fun install(activity: AppCompatActivity, body: ViewGroup) {
         val card = MaterialCardView(activity).apply {
             radius = 12 * resources.displayMetrics.density

@@ -12,6 +12,7 @@ import com.example.aicleanphonestorage.feature.home.data.HomeCleaningState
 import com.example.aicleanphonestorage.feature.home.data.HomeCleaningSync
 import com.example.aicleanphonestorage.feature.push.CleanNotificationHost
 import com.example.aicleanphonestorage.feature.push.ResidentBadges
+import com.example.aicleanphonestorage.feature.settings.DebugSettingsEntry
 import io.docview.push.NotificationRuntime
 import io.docview.push.NotificationRuntimeOwner
 
@@ -35,6 +36,7 @@ class CleanApplication : Application(), NotificationRuntimeOwner {
 
     override fun onCreate() {
         super.onCreate()
+        DebugSettingsEntry.initialize(this)
         PerformanceDiagnostics.install()
         registerActivityLifecycleCallbacks(LanguageActivityCallbacks(languages))
         languages.initialize()

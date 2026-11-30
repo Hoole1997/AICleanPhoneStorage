@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="debug_log_title">Logcat collection</string>
+    <string name="debug_log_enabled">Record app logs</string>
+    <string name="debug_log_capture_starting">Preparing log collection…</string>
+    <string name="debug_log_capture_off">Collection is off.</string>
+    <string name="debug_log_capture_recording">Recording this app’s Logcat output.</string>
+    <string name="debug_log_capture_failed">Collection stopped. Turn it off and on to retry.</string>
+    <string name="debug_log_export">Export logs</string>
+    <string name="debug_log_export_running">Exporting logs…</string>
+    <string name="debug_log_export_done">Logs exported.</string>
+    <string name="debug_log_export_empty">No logs to export.</string>
+    <string name="debug_log_export_failed">Could not export logs.</string>
+</resources>

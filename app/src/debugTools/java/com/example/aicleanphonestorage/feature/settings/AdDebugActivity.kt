@@ -20,6 +20,7 @@ import com.example.aicleanphonestorage.feature.settings.addebug.AdDebugState
 import com.example.aicleanphonestorage.feature.settings.addebug.AdDebugViewModel
 import com.example.aicleanphonestorage.feature.settings.addebug.DebugAdFormat
 import com.example.aicleanphonestorage.feature.settings.addebug.DebugAdSource
+import com.example.aicleanphonestorage.feature.settings.logcapture.DebugLogControls
 import kotlinx.coroutines.launch
 
 /** 仅 debug 源集打包；工具页管理设置，独立预览 Activity 为 SDK 提供明确的销毁边界。 */
@@ -43,6 +44,7 @@ class AdDebugActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         val page = SettingsPage.install(this, R.string.settings_ad_debug)
         binding = ViewAdDebugBinding.inflate(layoutInflater, page.settingsBody, true)
+        DebugLogControls(this, binding.adDebugLogCapture)
         ViewCompat.setAccessibilityHeading(binding.adDebugControlsHeading, true)
         ViewCompat.setAccessibilityHeading(binding.adDebugDiagnosticsHeading, true)
         ViewCompat.setAccessibilityHeading(binding.adDebugResultHeading, true)

@@ -5,6 +5,13 @@
     android:layout_height="wrap_content"
     android:orientation="vertical">
 
+    <include
+        android:id="@+id/ad_debug_log_capture"
+        layout="@layout/view_debug_log_capture"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="16dp" />
+
     <com.google.android.material.textview.MaterialTextView
         style="@style/Widget.Home.Text"
         android:layout_width="match_parent"
