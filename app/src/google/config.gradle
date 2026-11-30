@@ -2,10 +2,10 @@
 ext.googleAdConfig = [
     // AdMob配置
     admob: [applicationId: "ca-app-pub-2109701347647380~1392414153", // 测试应用ID，请替换为实际的AdMob应用ID
-             adUnitIds    : [banner      : "",        // 横幅广告测试ID
+             adUnitIds    : [banner      : "ca-app-pub-2109701347647380/7059337094",        // 横幅广告测试ID
                              interstitial: "ca-app-pub-2109701347647380/1998582100", // 插页广告测试ID
                              splash      : "ca-app-pub-2109701347647380/7466084090",       // 开屏广告测试ID
-                             native      : "",        // 原生广告测试ID
+                             native      : "ca-app-pub-2109701347647380/5046970164",        // 原生广告测试ID
                              full_native : "",        // 全屏原生广告测试ID
                              rewarded    : ""         // 激励广告测试ID
              ]],
@@ -20,32 +20,32 @@ ext.googleAdConfig = [
     ]],
 
     // Pangle配置
-    pangle: [applicationId: "", // Pangle测试应用ID
-              adUnitIds    : [splash      : "",        // 开屏广告测试ID（竖屏）
-                              banner      : "",        // 横幅广告测试ID（320x50）
-                              interstitial: "",       // 插页广告测试ID（竖屏）
-                              native      : "",        // 原生广告测试ID
+    pangle: [applicationId: "8896091", // Pangle测试应用ID
+              adUnitIds    : [splash      : "890184199",        // 开屏广告测试ID（竖屏）
+                              banner      : "983640447",        // 横幅广告测试ID（320x50）
+                              interstitial: "983640390",       // 插页广告测试ID（竖屏）
+                              native      : "983640446",        // 原生广告测试ID
                               full_native : "",        // 全屏原生广告测试ID
                               rewarded    : ""         // 激励视频测试ID（竖屏）
               ]],
 
     // TopOn配置
-    topon: [applicationId: "",           // TopOn 应用 ID（需替换为实际值）
-             appKey       : "",          // TopOn 应用密钥（需替换为实际值）
-             adUnitIds    : [interstitial: "",  // 插页广告位 ID（需替换为实际值）
+    topon: [applicationId: "h1hl92tkvm6he1",           // TopOn 应用 ID（需替换为实际值）
+             appKey       : "a06951e8d8ebe101d4a0dde660650b5ac",          // TopOn 应用密钥（需替换为实际值）
+             adUnitIds    : [interstitial: "n1hl92tl2slaot",  // 插页广告位 ID（需替换为实际值）
                              rewarded    : "",  // 激励广告位 ID
-                             native      : "",  // 原生广告位 ID（需替换为实际值）
-                             splash      : "",  // 开屏广告位 ID（需替换为实际值）
+                             native      : "n1hl92tl3nci82",  // 原生广告位 ID（需替换为实际值）
+                             splash      : "n1hl92tl44rh3o",  // 开屏广告位 ID（需替换为实际值）
                              full_native : "",  // 全屏原生广告位 ID（需替换为实际值）
-                             banner      : ""]  // 横幅广告位 ID（需替换为实际值）
+                             banner      : "n1hl92tl5lg7q8"]  // 横幅广告位 ID（需替换为实际值）
     ],
 
     // MAX (AppLovin) 配置
-    max: [sdkKey   : "",  // Demo SDK Key（测试用）
-           adUnitIds: [splash      : "",      // 开屏广告位 ID
-                       banner      : "",      // 横幅广告位 ID
-                       interstitial: "",// 插页广告位 ID
-                       native      : "",      // 原生广告位 ID
+    max: [sdkKey   : "V9Oz9DFOArV6F2svRgQpyq__pTXDvZKJPhuWlrL_Nge1M96WtWFimu8S-tMwRL73q8l5cTovnB1JGeGl6s_Ais",  // Demo SDK Key（测试用）
+           adUnitIds: [splash      : "f40ab7025cd142b9",      // 开屏广告位 ID
+                       banner      : "ccc25d7d583fb84a",      // 横幅广告位 ID
+                       interstitial: "c0302fc15853f9c1",// 插页广告位 ID
+                       native      : "1b902eb15346f5c2",      // 原生广告位 ID
                        fullNative  : "", // 全屏原生广告位 ID
                        rewarded    : ""]    // 激励广告位 ID
     ],
