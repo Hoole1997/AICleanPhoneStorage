@@ -84,7 +84,8 @@ internal object AdSdkInitializer {
                     }
                 })
                 paid.value = ChannelUserController.isPaidChannel()
-                if (FirebaseApp.getApps(application).isNotEmpty()) {
+                val firebase = if (FirebaseApp.getApps(application).isNotEmpty()) FirebaseSource(application) else null
+                if (firebase != null) {
                     // Core 负责唯一一次 Firebase 拉取；ReMax 读取同一份已激活的配置。
                     ConfigRemoteManager.setOnConfigUpdatedCallback { refreshConfiguration(application) }
                     ConfigRemoteManager.initialize()
@@ -93,10 +94,11 @@ internal object AdSdkInitializer {
 
                 ReMax.logEnabled = BuildConfig.DEBUG
                 val base = AdConfiguration.base
-                val firebase = FirebaseSource(application)
                 val remote = RemoteConfig(application, object : ConfigSource {
-                    override fun read(key: String): String? = firebase.read(key)
+                    override fun read(key: String): String? = firebase?.read(key)
                     override suspend fun refresh() {
+                        // 没有 Firebase 时，ReMax 的后台刷新走失败回退，保留此前的有效缓存。
+                        checkNotNull(firebase) { "Firebase Remote Config unavailable" }
                         if (ConfigRemoteManager.isInitialized()) return
                         // 失败或超时保留 ReMax 缓存，不把激活前缺失的值误认为线上清空。
                         check(withTimeoutOrNull(5_000L) { remoteRevision.first { it > 0 } } != null) {
@@ -153,14 +155,14 @@ internal object AdSdkInitializer {
     /** 前台启动时提交各类型预请求。开屏展示阶段观察已有库存。 */
     suspend fun prepareColdStartup(awaitForeground: suspend () -> Unit): AdEntrySkip? {
         val sdk = awaitReady() ?: return AdEntrySkip.SDK_UNAVAILABLE
-        // 全新安装可能先拿到本地默认配置。给首份远端配置机会，缺省点位仍关闭。
-        if (sdk.config.slots == null) appliedConfig.first { it > 0 }
+        // ReMax 先应用本地配置与缓存，缺省点位立即具备加载资格。
         awaitForeground()
         currentCoroutineContext().ensureActive()
 
         val submitted = requestWarmup(sdk)
-        if (!isAdSlotEnabled("splash")) return AdEntrySkip.SLOT_DISABLED
         val slot = sdk.appOpen("splash")
+        // 已明确关闭的位置无需向 SDK 登记等待重开的预请求。
+        if (sdk.config.isSlotExplicitlyDisabled("splash")) return AdEntrySkip.SLOT_DISABLED
         if (AdFormat.OPEN !in submitted && !slot.isReady()) slot.load()
         Log.d(TAG, "Startup splash: early request dispatched")
         return null

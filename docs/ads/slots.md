@@ -10,7 +10,7 @@
 
 ## 测试开关与 SDK 参数
 
-`app/ad/AdExt.kt` 的 `isAdSlotEnabled()` 当前直接调用 `AdSlotSwitchController.isEnabled(positionName)`；没有测试强制放行。新增的 `new_user_start_clean`、`uninstall_anyway` 同样读取远程点位开关。代码接入已核对；线上配置、广告账户点位及实际填充需在对应后台联调确认。
+ReMax SDK 执行 `ad_slot_switch` 的加载与展示门槛。缺少配置表或位置条目时默认开启，已缓存或线上明确为 `false` 的位置仍关闭。冷启动可用本地或缓存单元 ID 预热，远程配置随后更新。 `new_user_start_clean` 与 `uninstall_anyway` 使用同一规则。
 
 原生、插屏、开屏均将同一个 `positionName` 传入 SDK 的 `position` 参数；SDK 自身请求资格、频次、缓存与填充规则仍生效。原生失败时收起容器，没有填充不展示占位素材。
 

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只提供按压反馈，点击由各广告 SDK 在 CTA 上注册，宿主不设置监听。 -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="@color/remax_native_cta_ripple">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/remax_native_cta" />
+            <corners android:radius="@dimen/remax_native_cta_radius" />
+        </shape>
+    </item>
+</ripple>

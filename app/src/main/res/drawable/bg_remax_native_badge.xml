@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-
-    <solid android:color="#666666" />
-
-    <corners android:radius="2dp" />
-
+    <solid android:color="@color/remax_native_badge_surface" />
+    <corners android:radius="4dp" />
 </shape>

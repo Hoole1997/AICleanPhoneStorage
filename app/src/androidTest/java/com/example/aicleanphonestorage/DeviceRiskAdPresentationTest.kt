@@ -30,7 +30,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 使用两个内存广告源验证 SDK 全局屏蔽同时作用于加载与展示，不联网或触发真实曝光。 */
+/** 使用内存广告源验证 SDK 展示门槛，不联网或触发真实曝光。 */
 @RunWith(AndroidJUnit4::class)
 class DeviceRiskAdPresentationTest {
     @get:Rule val noHotStartAds = NoHotStartAdsRule()
@@ -95,6 +95,60 @@ class DeviceRiskAdPresentationTest {
             blocked.completeLoad()
             allowed.completeLoad()
         }
+    }
+
+    @Test
+    fun sdkAllowsLocalInventoryBeforeSlotConfigAndRejectsAfterExplicitClose() {
+        val adapter = ControlledAdapter(Platform.PANGLE, price = 1.0)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val config = AdConfig(
+            units = mapOf(Placement(Platform.PANGLE, AdFormat.OPEN) to "slot_fixture_unit"),
+            applySlotSwitch = true,
+            defaultSlotEnabled = true,
+        )
+        val local = LoadProbe()
+        val closed = LoadProbe()
+        val events = mutableListOf<Pair<String, Map<String, Any>>>()
+        lateinit var sdk: ReMax
+        lateinit var slot: AdSlot
+
+        try {
+            ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    // 没有远程配置表。未配置的应用位置可直接使用本地单元加载。
+                    sdk = ReMax.initialize(
+                        activity.application, config, { name, fields -> events += name to fields },
+                        adapters = listOf(adapter),
+                    )
+                    slot = sdk.appOpen("splash")
+                    slot.load(local)
+                    adapter.completeLoad()
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    assertEquals(listOf("ready"), local.results)
+                    assertEquals(1, adapter.loads)
+                    assertTrue(slot.isReady())
+
+                    sdk.applyConfig(config.copy(slots = mapOf("splash" to false)))
+                    assertFalse(slot.isReady())
+                    slot.load(closed)
+                    val beforeBlockedShow = events.size
+                    assertEquals(ShowResult.Rejected("slot_disabled"), slot.show(activity))
+                    assertSdkFailure(events.drop(beforeBlockedShow), "slot_disabled")
+                    assertEquals(0, adapter.presentations)
+
+                    // 位置重新变为缺省时可复用有效库存；先前已关闭的加载订阅仍应收拒绝。
+                    sdk.applyConfig(config.copy(slots = mapOf("unrelated" to false)))
+                    assertTrue(slot.isReady())
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity {
+                    assertEquals(listOf("slot_disabled"), closed.results)
+                    assertEquals(1, adapter.loads)
+                }
+            }
+        } finally { adapter.completeLoad() }
     }
 
     private fun assertSdkFailure(events: List<Pair<String, Map<String, Any>>>, reason: String) {

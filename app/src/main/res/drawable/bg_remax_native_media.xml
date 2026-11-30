@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 仅在媒体槽展开后可见，作为平台素材留边（letterbox）的底色；不裁切素材本身。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/remax_native_media_surface" />
+    <corners android:radius="@dimen/remax_native_media_radius" />
+</shape>

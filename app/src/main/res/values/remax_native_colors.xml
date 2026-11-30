@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ReMax 原生广告卡片：浅蓝白底 + 低调描边，文字与 CTA 复用应用既有蓝色与正文色。 -->
+<resources>
+    <color name="remax_native_surface">#F6F9FF</color>
+    <color name="remax_native_stroke">#DCE6F7</color>
+    <color name="remax_native_badge_surface">#E4EDFE</color>
+    <color name="remax_native_badge_text">@color/traffic_blue</color>
+    <color name="remax_native_title">@color/home_text_primary</color>
+    <color name="remax_native_body">@color/home_text_secondary</color>
+    <color name="remax_native_icon_surface">#FFFFFF</color>
+    <color name="remax_native_icon_stroke">#1F0D60F1</color>
+    <color name="remax_native_media_surface">#EAF1FD</color>
+    <color name="remax_native_cta">@color/traffic_blue</color>
+    <color name="remax_native_cta_text">#FFFFFF</color>
+    <color name="remax_native_cta_ripple">#33FFFFFF</color>
+</resources>

@@ -36,11 +36,13 @@ internal object AdConfiguration {
             platform(Platform.MAX, BuildConfig.MAX_SPLASH_ID, BuildConfig.MAX_INTERSTITIAL_ID,
                 BuildConfig.MAX_NATIVE_ID, BuildConfig.MAX_REWARDED_ID)
         }.filterValues(String::isNotBlank),
-        // 业务在预热、展示等待及提交前检查同一份位置配置，关闭的入口可提前退出并记录原因。
-        // 调试预览直接调用 SDK，允许使用线上未配置的 debug_ad_preview。
-        applySlotSwitch = false,
+        // ReMax 执行加载和展示门槛。空表和缺失位置沿用默认开启，显式关闭在 SDK 内生效。
+        // 远程配置只合并位置表，保留这两个宿主参数。
+        applySlotSwitch = true,
+        defaultSlotEnabled = true,
     )
 }
 
-/** 正式业务位置须在当前渠道的配置中明确开启。 */
-internal fun AdConfig.allowsBusinessPosition(position: String): Boolean = slots?.get(position) == true
+/** 供预热选点、界面反馈和埋点使用，实际加载与展示由 ReMax 判定。 */
+internal fun AdConfig.isSlotExplicitlyDisabled(position: String): Boolean =
+    applySlotSwitch && slots?.get(position) == false

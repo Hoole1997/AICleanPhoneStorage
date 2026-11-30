@@ -1,6 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <dimen name="remax_native_card_min_height">72dp</dimen>
+    <!-- 宿主广告槽按约定无 padding；卡片用透明 inset 背景自带外边距，与页面/扫描弹框的 16dp 内容边距对齐。 -->
+    <dimen name="remax_native_card_inset_horizontal">16dp</dimen>
+    <dimen name="remax_native_card_inset_vertical">4dp</dimen>
+    <dimen name="remax_native_card_radius">12dp</dimen>
+    <!-- 内边距 = 外边距 + 卡片内留白（水平 12dp、顶部 10dp、底部 12dp）。 -->
+    <dimen name="remax_native_card_padding_horizontal">28dp</dimen>
+    <dimen name="remax_native_card_padding_top">14dp</dimen>
+    <dimen name="remax_native_card_padding_bottom">16dp</dimen>
+
+    <dimen name="remax_native_badge_min_height">16dp</dimen>
+    <dimen name="remax_native_privacy_min_size">20dp</dimen>
+    <dimen name="remax_native_icon_size">32dp</dimen>
+    <dimen name="remax_native_icon_radius">8dp</dimen>
+    <!--
+        Google 视频素材要求媒体两边至少 120dp。并排时为 120dp 方形，堆叠时为全宽 × 120dp；
+        无素材时尺寸与间距都收为 0。
+    -->
     <dimen name="remax_native_media_size">120dp</dimen>
-    <dimen name="remax_native_media_spacing">8dp</dimen>
+    <dimen name="remax_native_media_spacing">10dp</dimen>
+    <dimen name="remax_native_media_radius">8dp</dimen>
+    <dimen name="remax_native_cta_radius">24dp</dimen>
 </resources>

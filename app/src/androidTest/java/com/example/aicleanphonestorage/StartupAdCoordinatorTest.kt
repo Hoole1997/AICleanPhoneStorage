@@ -13,7 +13,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.aicleanphonestorage.app.ad.AdEntryAttempt
 import com.example.aicleanphonestorage.app.ad.FullscreenAdRequest
 import com.example.aicleanphonestorage.app.ad.awaitFullscreen
-import com.example.aicleanphonestorage.app.ad.awaitInventory
+import com.example.aicleanphonestorage.app.ad.awaitInventoryFailure
 import com.example.aicleanphonestorage.app.ad.publishFullscreenClose
 import com.example.aicleanphonestorage.core.analytics.BusinessTelemetry
 import com.example.aicleanphonestorage.core.analytics.EventSink
@@ -343,7 +343,7 @@ class StartupAdCoordinatorTest {
                         val slot = sdk.appOpen(position)
                         val entry = AdEntryAttempt(position, AdFormat.OPEN, startupId = host.model.journey.activeId,
                             emit = { name, attributes -> hostEvents += name to attributes })
-                        val shown = slot.awaitInventory() && slot.awaitFullscreen(activity, activeGate, position, entry)
+                        val shown = slot.awaitInventoryFailure() == null && slot.awaitFullscreen(activity, activeGate, position, entry)
                         completions++
                         finish(shown)
                     }
@@ -457,7 +457,6 @@ class StartupAdCoordinatorTest {
         return Host(model, StartupAdCoordinator(activity, binding.root, model,
             request = { position, gate, done -> onRequestGate(gate); request(position, done); cancel },
             network = network,
-            slotEnabled = { true },
         ), binding)
     }
 

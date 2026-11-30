@@ -3,12 +3,11 @@ package com.example.aicleanphonestorage
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Rect
-import android.graphics.drawable.ColorDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.test.core.app.ActivityScenario
@@ -38,35 +37,38 @@ class ReMaxNativeRenderingDeviceTest {
         get() = InstrumentationRegistry.getInstrumentation()
 
     @Test
-    fun compactCardKeepsPlatformMediaBesideTheTextAndPrivacyTargets() {
+    fun cardKeepsAssetsReadableAndSeparateAtSmallWidths() {
         for (fontScale in listOf(1f, 2f)) {
             val label = "remax_320_font${fontScale.toInt()}"
-            capture("${label}_compact", fontScale, media = false)
-            capture("${label}_media", fontScale, media = true)
+            capture("${label}_compact", fontScale, media = false, locale = Locale.US)
+            capture("${label}_media", fontScale, media = true, locale = Locale.US)
         }
+        capture("remax_320_rtl_font2_media", 2f, media = true, locale = Locale.forLanguageTag("ar"))
+        capture("remax_320_zh_tw_media", 1f, media = true, locale = Locale.TAIWAN)
     }
 
-    private fun capture(name: String, fontScale: Float, media: Boolean) {
+    private fun capture(name: String, fontScale: Float, media: Boolean, locale: Locale) {
         lateinit var card: NativeLayout
         ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val configuration = Configuration(activity.resources.configuration).apply {
                     screenWidthDp = 320
                     this.fontScale = fontScale
-                    setLocale(Locale.US)
+                    setLocale(locale)
                 }
                 val themed = ContextThemeWrapper(
                     activity.createConfigurationContext(configuration),
                     R.style.Theme_AICleanPhoneStorage,
                 )
                 card = ReMaxNativeRenderer.create(themed)
+                if (locale.language == "ar") card.root.layoutDirection = View.LAYOUT_DIRECTION_RTL
                 assertAssets(card)
-                populateFixture(card, media)
+                populateFixture(card, media, locale)
                 activity.setContentView(FrameLayout(themed).apply {
                     addView(card.root, FrameLayout.LayoutParams(dp(card.root, 320), ViewGroup.LayoutParams.WRAP_CONTENT))
                 })
             }
-            // 等 Android 在实际窗口完成整套文字测量后，再检查边界并输出夹具截图。
+            // 使用窗口的实际测量结果核对文本和媒体，不以 XML 的标称尺寸代替。
             instrumentation.waitForIdleSync()
             scenario.onActivity {
                 val root = card.root
@@ -77,35 +79,75 @@ class ReMaxNativeRenderingDeviceTest {
                 for (text in listOf(label, card.title, card.description, card.action)) {
                     val layout = requireNotNull(text.layout)
                     assertTrue("$name text must have measured lines", layout.lineCount > 0)
-                    assertTrue("$name text vertically clipped", text.height >= layout.height +
-                        text.compoundPaddingTop + text.compoundPaddingBottom)
+                    val requiredHeight = layout.height + text.compoundPaddingTop + text.compoundPaddingBottom
+                    val viewName = text.resources.getResourceEntryName(text.id)
+                    assertTrue("$name $viewName clipped: height=${text.height}, required=$requiredHeight", text.height >= requiredHeight)
+                    repeat(layout.lineCount) { line ->
+                        assertEquals("$name $viewName fixture text must not ellipsize", 0, layout.getEllipsisCount(line))
+                    }
                     assertInside(name, root, text)
                 }
                 assertTrue("$name CTA touch height", card.action.height >= dp(root, 48))
-                val ctaLayout = requireNotNull(card.action.layout)
-                repeat(ctaLayout.lineCount) { line ->
-                    assertEquals("$name CTA must not ellipsize", 0, ctaLayout.getEllipsisCount(line))
-                }
+                val privacyBounds = bounds(root, privacy)
+                val titleBounds = bounds(root, card.title)
+                val copyBounds = bounds(root, card.description)
+                val actionBounds = bounds(root, card.action)
                 assertFalse("Ad label is attribution", label.isClickable)
                 assertTrue("Ad attribution text is accessible", label.text.isNotBlank())
                 assertInside(name, root, privacy)
-                assertFalse("Privacy control overlaps CTA", Rect.intersects(bounds(root, privacy), bounds(root, card.action)))
-                assertFalse("Privacy control overlaps ad label", Rect.intersects(bounds(root, privacy), bounds(root, label)))
+                assertFalse("Privacy overlaps the attribution label", Rect.intersects(privacyBounds, bounds(root, label)))
+                assertTrue("Privacy control stays above the content", privacyBounds.bottom <= titleBounds.top)
+                assertTrue("CTA stays below the ad copy", actionBounds.top >= copyBounds.bottom)
                 if (media) {
                     val mediaBounds = bounds(root, card.media)
-                    assertEquals(dp(root, 120), card.media.width)
+                    assertTrue("Video media has at least 120dp width", card.media.width >= dp(root, 120))
                     assertEquals(dp(root, 120), card.media.height)
                     assertInside(name, root, card.media)
-                    assertTrue("Media must sit beside the ad details", mediaBounds.right <= bounds(root, card.title).left)
-                    assertFalse("Media overlaps CTA", Rect.intersects(mediaBounds, bounds(root, card.action)))
-                    if (fontScale == 1f) assertTrue("Media must not add a full-width row", root.height <= dp(root, 132))
+                    assertTrue("Media stays below the copy", mediaBounds.top >= copyBounds.bottom)
+                    assertTrue("CTA stays below the media", actionBounds.top >= mediaBounds.bottom)
                 } else {
-                    assertEquals("Unused media must not occupy empty space", 0, card.media.width)
-                    assertEquals("Unused media must not occupy empty space", 0, card.media.height)
-                    if (fontScale == 1f) assertTrue("Standard card should stay close to 72dp", root.height <= dp(root, 80))
+                    assertEquals("Unused media must not occupy empty height", 0, card.media.height)
+                    assertEquals("Adapters may mount media into the collapsed slot", View.VISIBLE, card.media.visibility)
                 }
             }
             saveFixture(name, card.root)
+        }
+    }
+
+    @Test
+    fun asynchronouslyBoundIconAndMediaRecoverFromTheEmptyState() {
+        lateinit var card: NativeLayout
+        ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val themed = ContextThemeWrapper(activity, R.style.Theme_AICleanPhoneStorage)
+                card = ReMaxNativeRenderer.create(themed)
+                card.title.text = "Test placement"
+                card.action.text = "Install now"
+                activity.setContentView(card.root)
+            }
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                assertEquals(View.GONE, card.root.findViewById<View>(R.id.ad_icon_frame).visibility)
+                assertEquals(View.GONE, card.description.visibility)
+                assertEquals(0, card.media.height)
+                // 平台图标可能经异步图片加载，SDK 此时仍使用初始注册的同一个 ImageView。
+                card.icon.setImageResource(R.drawable.new_user_phone)
+            }
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                assertTrue("An icon arriving after the empty layout must become visible", card.icon.isShown)
+                card.description.text = "Loaded body"
+                card.media.addView(ImageView(card.root.context),
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            }
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                assertTrue(card.description.isShown)
+                assertEquals(dp(card.root, 120), card.media.height)
+                card.media.removeAllViews()
+            }
+            instrumentation.waitForIdleSync()
+            scenario.onActivity { assertEquals(0, card.media.height) }
         }
     }
 
@@ -119,21 +161,38 @@ class ReMaxNativeRenderingDeviceTest {
         assertSame(root.findViewById<View>(R.id.fl_media_container), card.media)
     }
 
-    private fun populateFixture(card: NativeLayout, media: Boolean) {
+    private fun populateFixture(card: NativeLayout, media: Boolean, locale: Locale) {
         val root = card.root
-        card.title.text = "Test placement title"
-        card.description.text = "Test-only description used to check native asset sizing."
-        card.action.text = "Install now"
-        card.icon.setImageDrawable(ColorDrawable(Color.DKGRAY))
-        requireNotNull(card.logoContainer).addView(
-            View(root.context).apply { setBackgroundColor(Color.CYAN) },
-            FrameLayout.LayoutParams(dp(root, 20), dp(root, 20)),
-        )
+        when (locale.language) {
+            "zh" -> {
+                card.title.text = "智慧儲存管理"
+                card.description.text = "找出大型檔案，讓手機儲存空間保持井然有序。"
+                card.action.text = "安裝"
+            }
+            "ar" -> {
+                card.title.text = "إدارة التخزين"
+                card.description.text = "اعثر على الملفات الكبيرة ونظّم مساحة هاتفك."
+                card.action.text = "تثبيت التطبيق"
+            }
+            else -> {
+                card.title.text = "Smart Storage Manager Pro"
+                card.description.text = "Find large files, organize downloads and review what takes up space on your Android phone."
+                card.action.text = "Install now"
+            }
+        }
+        card.icon.setImageResource(R.drawable.new_user_phone)
+        requireNotNull(card.logoContainer).addView(TextView(root.context).apply {
+            text = if (locale.language == "zh") "Google 廣告" else "AdChoices"
+            textSize = 10f
+            setTextColor(android.graphics.Color.rgb(73, 98, 142))
+        }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         if (media) {
-            card.media.addView(
-                View(root.context).apply { setBackgroundColor(Color.DKGRAY) },
-                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
-            )
+            card.media.addView(ImageView(root.context).apply {
+                setImageResource(R.drawable.new_user_phone)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                val pad = dp(root, 14)
+                setPadding(pad, pad, pad, pad)
+            }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
     }
 

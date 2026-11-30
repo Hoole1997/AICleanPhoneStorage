@@ -6,7 +6,11 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.aicleanphonestorage.R
 
-/** 层级间距独立于 ViewHolder；相邻卡片各承担半个 gutter，普通内容保留页面边距，原生广告行与其他卡片对齐。 */
+/**
+ * 层级间距独立于 ViewHolder；相邻卡片各承担半个 gutter，普通内容保留页面边距。
+ * 原生广告卡片（layout_remax_native_ad）自带与页面边距相同的透明外边距，所有宿主一致，
+ * 首页广告行因此不再叠加页面边距，否则会比其他卡片多缩进一倍。
+ */
 internal class HomeGridSpacing : RecyclerView.ItemDecoration() {
     override fun getItemOffsets(outRect: Rect, view: View, parent: RecyclerView, state: RecyclerView.State) {
         val position = parent.getChildAdapterPosition(view)
@@ -21,6 +25,10 @@ internal class HomeGridSpacing : RecyclerView.ItemDecoration() {
         when (adapter.getItemViewType(position)) {
             HomeListAdapter.HERO, HomeListAdapter.STATS, HomeListAdapter.MALWARE -> outRect.bottom = sectionGap
             HomeListAdapter.SECTION -> outRect.bottom = parent.dp(16)
+            HomeListAdapter.NATIVE -> {
+                outRect.left = 0
+                outRect.right = 0
+            }
             HomeListAdapter.TOOL -> {
                 val manager = parent.layoutManager as GridLayoutManager
                 val column = manager.spanSizeLookup.getSpanIndex(position, manager.spanCount)

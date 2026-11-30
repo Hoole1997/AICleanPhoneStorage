@@ -8,7 +8,7 @@ import com.example.aicleanphonestorage.R
 import com.example.aicleanphonestorage.app.ad.AdConfiguration
 import com.example.aicleanphonestorage.app.ad.AdSdkInitializer
 import com.example.aicleanphonestorage.app.ad.awaitCompletion
-import com.example.aicleanphonestorage.app.ad.awaitPresentableInventory
+import com.example.aicleanphonestorage.app.ad.awaitPresentableInventoryFailure
 import com.example.aicleanphonestorage.app.ad.canPresentAdIn
 import com.example.aicleanphonestorage.core.lifecycle.ForegroundTransitionGuard
 import com.remax.ads.ShowListener
@@ -34,7 +34,7 @@ internal class SdkDebugAdPresenter {
         try {
             val slot = ads.debugSlot(format)
             when (withTimeoutOrNull(INVENTORY_TIMEOUT) {
-                slot.awaitPresentableInventory()
+                slot.awaitPresentableInventoryFailure() == null
             }) {
                 null -> return@withContext activity.getString(R.string.ad_debug_sdk_load_timeout)
                 false -> return@withContext activity.getString(R.string.ad_debug_sdk_no_inventory)

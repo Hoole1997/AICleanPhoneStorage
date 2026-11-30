@@ -24,27 +24,26 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
-/** 首次风控决策生效后，使用 SDK 的当前平台资格检查或请求库存。 */
+/** 可展示时返回 null。保留加载等待期间 SDK 下发的 Slot 关闭原因。 */
 @MainThread
-internal suspend fun AdSlot.awaitPresentableInventory(): Boolean {
+internal suspend fun AdSlot.awaitPresentableInventoryFailure(): AdEntrySkip? {
     DeviceRiskRuntime.awaitInitialDecision()
-    return isReady() || awaitInventory()
+    return if (isReady()) null else awaitInventoryFailure()
 }
 
 @MainThread
-internal suspend fun AdSlot.awaitInventory(): Boolean = awaitLoadState(::load)
-
-@MainThread
-private suspend fun awaitLoadState(subscribe: (LoadListener) -> LoadSubscription): Boolean {
+internal suspend fun AdSlot.awaitInventoryFailure(): AdEntrySkip? {
     var subscription: LoadSubscription? = null
     return try {
         suspendCancellableCoroutine { continuation ->
-            fun complete(ready: Boolean) {
-                if (continuation.isActive) continuation.resume(ready)
+            fun complete(failure: AdEntrySkip?) {
+                if (continuation.isActive) continuation.resume(failure)
             }
-            subscription = subscribe(object : LoadListener {
-                override fun onReady() = complete(true)
-                override fun onError(reason: String) = complete(false)
+            subscription = load(object : LoadListener {
+                override fun onReady() = complete(null)
+                override fun onError(reason: String) = complete(
+                    if (reason == "slot_disabled") AdEntrySkip.SLOT_DISABLED else AdEntrySkip.INVENTORY_UNAVAILABLE,
+                )
             })
         }
     } finally {

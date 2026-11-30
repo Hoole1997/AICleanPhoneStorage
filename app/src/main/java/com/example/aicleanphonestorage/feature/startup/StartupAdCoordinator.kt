@@ -13,7 +13,6 @@ import com.example.aicleanphonestorage.app.ad.AdEntrySkip
 import com.example.aicleanphonestorage.app.ad.FullscreenAdRequest
 import com.example.aicleanphonestorage.app.ad.HotStartAdLog
 import com.example.aicleanphonestorage.app.ad.canPresentAdIn
-import com.example.aicleanphonestorage.app.ad.isAdSlotEnabled
 import com.example.aicleanphonestorage.app.ad.loadSplash
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -30,7 +29,6 @@ internal class StartupAdCoordinator(
         cancel
     },
     private val network: Flow<StartupNetworkState> = StartupNetworkMonitor(activity).states,
-    private val slotEnabled: (String) -> Boolean = ::isAdSlotEnabled,
 ) {
     private var scheduled = false
     private var preDraw: OneShotPreDrawListener? = null
@@ -50,7 +48,7 @@ internal class StartupAdCoordinator(
             // 由 SDK 的同步 show 返回值确认提交，页面的等待期限只适用于提交前。
             val active = ActiveRequest(id, FullscreenAdRequest(
                 canPresent = {
-                    state.canPresentAd(id) && hasPresentationWindow() && slotEnabled(PLACEMENT)
+                    state.canPresentAd(id) && hasPresentationWindow()
                 },
                 submitted = { state.adSubmitted(id) },
             ), model.adAttempt())

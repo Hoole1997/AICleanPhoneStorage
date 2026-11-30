@@ -13,14 +13,70 @@ class AdInventoryWarmupTest {
     private val units = AdFormat.entries.associate { Placement(Platform.ADMOB, it) to "fixture" }
 
     @Test
-    fun appOwnsSlotDecisionsAndOnlyExplicitlyEnabledPositionsCanRun() {
+    fun startupConfigUsesSdkSlotSwitchAndDefaultsToOpen() {
         val base = AdConfiguration.base
-        assertFalse(base.applySlotSwitch)
+        assertTrue(base.applySlotSwitch)
+        assertTrue(base.defaultSlotEnabled)
         val current = base.copy(slots = mapOf("splash" to true, "home" to false))
-        assertTrue(current.allowsBusinessPosition("splash"))
-        assertFalse(current.allowsBusinessPosition("home"))
-        assertFalse(current.allowsBusinessPosition("missing"))
-        assertFalse(current.copy(slots = null).allowsBusinessPosition("splash"))
+        assertFalse(current.isSlotExplicitlyDisabled("splash"))
+        assertTrue(current.isSlotExplicitlyDisabled("home"))
+        assertFalse(current.isSlotExplicitlyDisabled("missing"))
+        assertFalse(current.copy(slots = null).isSlotExplicitlyDisabled("splash"))
+    }
+
+    @Test
+    fun missingSlotTableWarmsBusinessFormatsWithoutWaitingForRemoteConfig() {
+        val warmup = AdInventoryWarmup()
+        val requests = mutableListOf<Pair<AdFormat, String>>()
+        val config = AdConfig(units = units)
+
+        repeat(2) { warmup.request(config) { format, position -> requests.add(format to position) } }
+
+        assertEquals(
+            listOf(
+                AdFormat.OPEN to "splash",
+                AdFormat.NATIVE to NativeAdPlacements.HOME,
+                AdFormat.INTERSTITIAL to InterstitialPlacements.NETWORK_SCAN,
+            ),
+            requests,
+        )
+    }
+
+    @Test
+    fun warmupSkipsExplicitlyClosedPositionsWhenOtherDefaultsAreAvailable() {
+        val requests = mutableListOf<Pair<AdFormat, String>>()
+        val config = AdConfig(
+            units = units,
+            slots = mapOf(
+                "splash" to false,
+                NativeAdPlacements.HOME to false,
+                InterstitialPlacements.NETWORK_SCAN to false,
+            ),
+        )
+
+        AdInventoryWarmup().request(config) { format, position -> requests.add(format to position) }
+
+        assertEquals(
+            listOf(
+                AdFormat.NATIVE to NativeAdPlacements.SCAN_DIALOG,
+                AdFormat.INTERSTITIAL to InterstitialPlacements.NEW_USER_START_CLEAN,
+            ),
+            requests,
+        )
+    }
+
+    @Test
+    fun addingSecondaryAdMobIdWarmsTheSameFormatAgain() {
+        val warmup = AdInventoryWarmup()
+        val config = AdConfig(
+            units = mapOf(Placement(Platform.ADMOB, AdFormat.OPEN) to "fixture"),
+            admobUnitIds = mapOf(AdFormat.OPEN to listOf("fixture")),
+        )
+
+        assertEquals(setOf(AdFormat.OPEN), warmup.request(config) { _, _ -> true })
+        val expanded = config.copy(admobUnitIds = mapOf(AdFormat.OPEN to listOf("fixture", "backup")))
+        assertEquals(setOf(AdFormat.OPEN), warmup.request(expanded) { _, _ -> true })
+        assertEquals(emptySet<AdFormat>(), warmup.request(expanded) { _, _ -> true })
     }
 
     @Test
@@ -59,10 +115,10 @@ class AdInventoryWarmupTest {
         val requests = mutableListOf<Pair<AdFormat, String>>()
         val active = mapOf("splash" to true, NativeAdPlacements.HOME to true)
         val splashOnly = units.filterKeys { it.format == AdFormat.OPEN }
-        warmup.request(AdConfig(units = splashOnly, slots = active)) { format, position ->
+        warmup.request(AdConfig(units = splashOnly, slots = active, defaultSlotEnabled = false)) { format, position ->
             requests.add(format to position)
         }
-        warmup.request(AdConfig(units = units, slots = active)) { format, position ->
+        warmup.request(AdConfig(units = units, slots = active, defaultSlotEnabled = false)) { format, position ->
             requests.add(format to position)
         }
 
@@ -80,6 +136,7 @@ class AdInventoryWarmupTest {
                 NativeAdPlacements.HOME to true,
                 InterstitialPlacements.NETWORK_CONFIRM to true,
             ),
+            defaultSlotEnabled = false,
             enabled = mapOf(Placement(Platform.ADMOB, AdFormat.NATIVE) to false),
         )
 
@@ -112,7 +169,7 @@ class AdInventoryWarmupTest {
     @Test
     fun failedSubmissionIsRetried() {
         val warmup = AdInventoryWarmup()
-        val config = AdConfig(units = units, slots = mapOf("splash" to true))
+        val config = AdConfig(units = units.filterKeys { it.format == AdFormat.OPEN }, slots = mapOf("splash" to true))
         assertEquals(emptySet<AdFormat>(), warmup.request(config) { _, _ -> false })
         assertEquals(setOf(AdFormat.OPEN), warmup.request(config) { _, _ -> true })
     }

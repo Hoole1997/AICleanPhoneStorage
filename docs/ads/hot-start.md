@@ -6,7 +6,7 @@
 
 - Application 注册 `HotStartAdCoordinator`，使用 [AndroidX ProcessLifecycleOwner](https://developer.android.com/reference/androidx/lifecycle/ProcessLifecycleOwner) 的 ON_STOP / ON_START 判定进程前后台切换。它的延迟分发会过滤普通 Activity 切换和配置重建；首次前台是冷启动，不触发。
 - 返回的是本应用业务 Activity，页面仍处于 RESUMED，且没有结束/销毁。通知已经进入 StartupActivity、SDK 自有 Activity 返回时，不再额外打开热启动页。
-- SDK 初始化状态为 READY，且 `splash` 开关允许；`isAdSlotEnabled()` 当前仍按用户要求固定返回 true。
+- SDK 初始化状态为 READY，`splash` 允许且库存已就绪。ReMax 对缺失的 Slot 条目默认放行。
 - 单独调用 `getTotalFrequencyStatus(APP_OPEN)`，再遍历 `AdPlatform.entries`（当前 ADMOB、GAM、TOPON、PANGLE），逐个调用 `getPlatformFrequencyStatus(APP_OPEN, platform)`。总控 `canShow()` 且任意一个平台 `canBid()` 就允许进入；总控拒绝或没有平台通过时跳过。单个平台查询异常只跳过该平台。没有使用汇总 `getFrequencyStatus()` API。
 
 限频查询在 Default 调度器执行，不在页面内等待初始化，不轮询或自动补弹。每次回前台只消费一次资格；等待期间页面暂停、再次退后台或跳到其他页面，会取消检查。查询完成后再次校验当前页面和交接状态，满足条件才打开启动页。进入后的实际广告请求仍由现有 `loadSplash` 与 SDK 管理填充、竞价和展示规则。

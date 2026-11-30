@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 透明外边距只属于背景，不新增容器，也不会成为 SDK 的点击区域。 -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetLeft="@dimen/remax_native_card_inset_horizontal"
+    android:insetRight="@dimen/remax_native_card_inset_horizontal"
+    android:insetTop="@dimen/remax_native_card_inset_vertical"
+    android:insetBottom="@dimen/remax_native_card_inset_vertical">
+    <shape android:shape="rectangle">
+        <solid android:color="@color/remax_native_surface" />
+        <stroke
+            android:width="1dp"
+            android:color="@color/remax_native_stroke" />
+        <corners android:radius="@dimen/remax_native_card_radius" />
+    </shape>
+</inset>
