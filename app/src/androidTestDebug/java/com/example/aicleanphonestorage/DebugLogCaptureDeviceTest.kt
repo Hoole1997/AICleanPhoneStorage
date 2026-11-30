@@ -34,7 +34,7 @@ class DebugLogCaptureDeviceTest {
         val application = context.applicationContext as android.app.Application
         val capture = DebugLogCapture.get(application)
         val directory = File(context.noBackupFilesDir, "debug-logcat")
-        val disabledMarker = File(directory, ".disabled")
+        val optInMarker = File(directory, ".enabled")
         val id = System.nanoTime().toString()
         val enabledMarker = "enabled-$id"
         val otherUidMarker = "other-uid-$id"
@@ -43,10 +43,11 @@ class DebugLogCaptureDeviceTest {
         val output = File(context.cacheDir, "logcat-probe-$id.txt")
         waitUntil { capture.state.value.capture != LogCaptureStatus.INITIALIZING }
         val original = capture.state.value.enabled
-        assertEquals("Capture defaults on and respects a stored opt-out", !disabledMarker.isFile, original)
+        assertEquals("Capture starts only after a stored opt-in", optInMarker.isFile, original)
 
         try {
             instrumentation.runOnMainSync { capture.setEnabled(false) }
+            waitUntil { !optInMarker.exists() }
             ActivityScenario.launch(AdDebugActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
                     val control = activity.findViewById<SwitchMaterial>(R.id.debug_log_enabled)
@@ -54,7 +55,7 @@ class DebugLogCaptureDeviceTest {
                     control.performClick()
                     assertTrue(control.isChecked)
                 }
-                waitUntil { capture.state.value.capture == LogCaptureStatus.RECORDING }
+                waitUntil { capture.state.value.capture == LogCaptureStatus.RECORDING && optInMarker.isFile }
                 Log.i("DebugLogProbe", enabledMarker)
                 val shell = instrumentation.uiAutomation.executeShellCommand("log -p i -t DebugLogProbe $otherUidMarker")
                 ParcelFileDescriptor.AutoCloseInputStream(shell).use { it.readBytes() }
@@ -67,8 +68,8 @@ class DebugLogCaptureDeviceTest {
             Log.i("DebugLogProbe", afterExitMarker)
             waitUntil { directory.containsLine(afterExitMarker) }
             instrumentation.runOnMainSync { capture.setEnabled(false) }
-            // The opt-out is saved after the previous reader has released its writer.
-            waitUntil { disabledMarker.isFile }
+            // The opt-in is removed after the previous reader has released its writer.
+            waitUntil { !optInMarker.exists() }
             Log.i("DebugLogProbe", stoppedMarker)
             instrumentation.runOnMainSync { capture.exportTo(Uri.fromFile(output)) }
             waitUntil { capture.state.value.export == LogExportStatus.COMPLETE }

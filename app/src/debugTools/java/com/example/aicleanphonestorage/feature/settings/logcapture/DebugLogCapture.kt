@@ -45,7 +45,8 @@ internal class DebugLogCapture private constructor(private val application: Appl
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val processStartMillis = System.currentTimeMillis()
     private val directory by lazy { File(application.noBackupFilesDir, "debug-logcat") }
-    private val disabledMarker by lazy { File(directory, ".disabled") }
+    // The old default-on setting did not record affirmative choices. Only a new opt-in resumes capture.
+    private val enabledMarker by lazy { File(directory, ".enabled") }
     private val files by lazy { DebugLogFiles(directory) }
     private val requested = MutableStateFlow<Request?>(null)
     private val current = MutableStateFlow(DebugLogState())
@@ -56,7 +57,7 @@ internal class DebugLogCapture private constructor(private val application: Appl
             val initial = try {
                 withContext(Dispatchers.IO) {
                     if (!isMainProcess()) return@withContext null
-                    val resume = !disabledMarker.isFile
+                    val resume = enabledMarker.isFile
                     DebugLogState(
                         enabled = resume,
                         capture = if (resume) LogCaptureStatus.STARTING else LogCaptureStatus.OFF,
@@ -171,12 +172,12 @@ internal class DebugLogCapture private constructor(private val application: Appl
     }
 
     private fun persistEnabled(enabled: Boolean) {
-        // Debug capture is enabled by default. Keep manual opt-outs on this installation only.
+        // Keeping opt-in beside the logs excludes it from Android's backup and restore.
         if (enabled) {
-            if (disabledMarker.exists() && !disabledMarker.delete()) throw IOException("Could not enable recording")
-        } else {
             if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Could not create the debug log directory")
-            if (!disabledMarker.isFile && !disabledMarker.createNewFile()) throw IOException("Could not disable recording")
+            if (!enabledMarker.isFile && !enabledMarker.createNewFile()) throw IOException("Could not enable recording")
+        } else if (enabledMarker.exists() && !enabledMarker.delete()) {
+            throw IOException("Could not disable recording")
         }
     }
 
