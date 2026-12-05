@@ -8,6 +8,11 @@ import com.remax.ads.Placement
 internal class AdInventoryWarmup {
     private val requestedUnits = mutableMapOf<AdFormat, Map<Placement, List<String>>>()
 
+    /** 归因渠道切换时清空已记录的预热集合，让放宽频控或调整点位后的格式重新评估补拉（已有库存由 SDK 幂等跳过）。 */
+    fun reset() {
+        requestedUnits.clear()
+    }
+
     fun request(config: AdConfig, load: (AdFormat, String) -> Boolean): Set<AdFormat> {
         val submitted = mutableSetOf<AdFormat>()
         val enabledPositions = config.slots.orEmpty().filterValues { it }.keys

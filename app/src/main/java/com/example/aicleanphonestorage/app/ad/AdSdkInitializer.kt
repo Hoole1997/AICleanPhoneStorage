@@ -119,10 +119,12 @@ internal object AdSdkInitializer {
                 // 回调可能在初始化过程中到达，收集最新版本也覆盖该时间段。
                 combine(remoteRevision, paid) { revision, channel -> revision to channel }.collect { (revision, channel) ->
                     try {
+                        val channelChanged = channel != appliedPaid
                         if (revision > 0) remote.apply(sdk, channel)
-                        else if (channel != appliedPaid) remote.refresh(sdk, base, channel)
+                        else if (channelChanged) remote.refresh(sdk, base, channel)
                         else return@collect
                         appliedPaid = channel
+                        if (channelChanged) warmup.reset()
                         appliedConfig.value++
                     }
                     catch (cancelled: CancellationException) { throw cancelled }

@@ -175,4 +175,23 @@ class AdInventoryWarmupTest {
         assertEquals(emptySet<AdFormat>(), warmup.request(config) { _, _ -> false })
         assertEquals(setOf(AdFormat.OPEN), warmup.request(config) { _, _ -> true })
     }
+
+    @Test
+    fun resetAllowsRewarmingAfterChannelAttributionChange() {
+        val warmup = AdInventoryWarmup()
+        val config = AdConfig(units = units, slots = mapOf("splash" to true), applySlotSwitch = true)
+
+        assertEquals(
+            setOf(AdFormat.OPEN, AdFormat.NATIVE, AdFormat.INTERSTITIAL),
+            warmup.request(config) { _, _ -> true },
+        )
+        assertEquals(emptySet<AdFormat>(), warmup.request(config) { _, _ -> true })
+
+        // 归因切换后即使平台开关和广告位 ID 列表不变（例如仅放宽频控上限），reset() 也会重新触发预加载评估。
+        warmup.reset()
+        assertEquals(
+            setOf(AdFormat.OPEN, AdFormat.NATIVE, AdFormat.INTERSTITIAL),
+            warmup.request(config) { _, _ -> true },
+        )
+    }
 }
