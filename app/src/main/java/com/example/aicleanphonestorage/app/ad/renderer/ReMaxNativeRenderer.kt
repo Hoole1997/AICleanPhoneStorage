@@ -32,7 +32,8 @@ internal object ReMaxNativeRenderer : NativeRenderer {
             icon = binding.ivAdIcon,
             media = binding.flMediaContainer,
             action = binding.btnAdCta,
-        ).apply { logoContainer = binding.flAdOptions }
+            logoContainer = binding.flAdOptions,
+        )
     }
 
     /**

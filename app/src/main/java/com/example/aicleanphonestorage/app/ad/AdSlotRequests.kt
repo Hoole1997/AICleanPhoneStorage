@@ -6,13 +6,14 @@ import android.os.Looper
 import android.util.Log
 import androidx.annotation.MainThread
 import com.example.aicleanphonestorage.app.risk.DeviceRiskRuntime
+import com.remax.ads.AdDisplayListener
+import com.remax.ads.AdErrorReason
 import com.remax.ads.AdFormat
 import com.remax.ads.AdSlot
 import com.remax.ads.Event
 import com.remax.ads.LoadListener
 import com.remax.ads.LoadSubscription
 import com.remax.ads.Money
-import com.remax.ads.ShowListener
 import com.remax.ads.ShowResult
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
@@ -42,7 +43,7 @@ internal suspend fun AdSlot.awaitInventoryFailure(): AdEntrySkip? {
             subscription = load(object : LoadListener {
                 override fun onReady() = complete(null)
                 override fun onError(reason: String) = complete(
-                    if (reason == "slot_disabled") AdEntrySkip.SLOT_DISABLED else AdEntrySkip.INVENTORY_UNAVAILABLE,
+                    if (reason == AdErrorReason.SLOT_DISABLED) AdEntrySkip.SLOT_DISABLED else AdEntrySkip.INVENTORY_UNAVAILABLE,
                 )
             })
         }
@@ -98,7 +99,7 @@ internal suspend fun AdSlot.awaitFullscreen(
         // show() 可能同步触发回调或重入 onPause。只有 Submitted 才终止提交前的等待期限。
         var accepted = false
         val result = try {
-            show(activity, object : ShowListener {
+            show(activity, object : AdDisplayListener {
                 override fun onImpression(value: Money) {
                     Log.d("CleanAds", "Fullscreen impression: slot=$position")
                 }

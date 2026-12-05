@@ -13,10 +13,10 @@ internal object AdConfiguration {
 
     val base = AdConfig(
         credentials = mapOf(
-            Platform.ADMOB to Credentials(appId = BuildConfig.ADMOB_APPLICATION_ID),
-            Platform.PANGLE to Credentials(appId = BuildConfig.PANGLE_APPLICATION_ID),
-            Platform.TOPON to Credentials(BuildConfig.TOPON_APPLICATION_ID, BuildConfig.TOPON_APP_KEY),
-            Platform.MAX to Credentials(appKey = BuildConfig.MAX_SDK_KEY),
+            Platform.ADMOB to Credentials.forGoogle(BuildConfig.ADMOB_APPLICATION_ID),
+            Platform.PANGLE to Credentials.forPangle(BuildConfig.PANGLE_APPLICATION_ID),
+            Platform.TOPON to Credentials.forTopOn(BuildConfig.TOPON_APPLICATION_ID, BuildConfig.TOPON_APP_KEY),
+            Platform.MAX to Credentials.forMax(BuildConfig.MAX_SDK_KEY),
         ),
         units = buildMap {
             fun platform(platform: Platform, open: String, interstitial: String, native: String, rewarded: String) {

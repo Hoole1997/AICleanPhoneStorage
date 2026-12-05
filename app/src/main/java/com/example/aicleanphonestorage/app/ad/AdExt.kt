@@ -8,8 +8,9 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.example.aicleanphonestorage.app.risk.DeviceRiskRuntime
 import com.example.aicleanphonestorage.core.lifecycle.ForegroundTransitionGuard
+import com.remax.ads.AdDisplayListener
+import com.remax.ads.AdErrorReason
 import com.remax.ads.ReMax
-import com.remax.ads.ShowListener
 import com.remax.ads.ShowResult
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -55,10 +56,10 @@ private suspend fun FragmentActivity.showNative(position: String, container: Vie
 
     currentCoroutineContext().ensureActive()
     if (!canPresentAdIn(container)) return attempt.skip(AdEntrySkip.WINDOW_UNAVAILABLE)
-    return slot.show(this, container, AdConfiguration.NATIVE_STYLE, object : ShowListener {
+    return slot.show(this, container, AdConfiguration.NATIVE_STYLE, object : AdDisplayListener {
         override fun onError(reason: String) {
             // SDK 替换旧广告也会触发释放回调。容器的主动释放由页面协调器管理。
-            if (reason != "released_before_impression") container.visibility = View.GONE
+            if (reason != AdErrorReason.RELEASED_BEFORE_IMPRESSION) container.visibility = View.GONE
         }
     }).also { attempt.handOff(it) } is ShowResult.Submitted
 }

@@ -11,7 +11,8 @@ import com.example.aicleanphonestorage.app.ad.awaitCompletion
 import com.example.aicleanphonestorage.app.ad.awaitPresentableInventoryFailure
 import com.example.aicleanphonestorage.app.ad.canPresentAdIn
 import com.example.aicleanphonestorage.core.lifecycle.ForegroundTransitionGuard
-import com.remax.ads.ShowListener
+import com.remax.ads.AdDisplayListener
+import com.remax.ads.AdErrorReason
 import com.remax.ads.ShowResult
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -49,7 +50,7 @@ internal class SdkDebugAdPresenter {
             } else {
                 val completion = CompletableDeferred<DisplayCompletion>()
                 var rewardEarned = false
-                val result = slot.show(activity, object : ShowListener {
+                val displayListener = object : AdDisplayListener {
                     override fun onClose() {
                         completion.complete(DisplayCompletion(rewardEarned = rewardEarned))
                     }
@@ -57,11 +58,12 @@ internal class SdkDebugAdPresenter {
                     override fun onError(reason: String) {
                         completion.complete(DisplayCompletion(reason, rewardEarned))
                     }
-
-                    override fun onReward(label: String, amount: Int) {
-                        rewardEarned = true
-                    }
-                })
+                }
+                val result = if (format == DebugAdFormat.REWARDED) {
+                    slot.show(activity, displayListener) { _, _ -> rewardEarned = true }
+                } else {
+                    slot.show(activity, displayListener)
+                }
                 if (result !is ShowResult.Submitted) {
                     return@withContext requireNotNull(activity.describeRejection(result))
                 }
@@ -112,9 +114,12 @@ internal class SdkDebugAdPresenter {
         const val TAG = "AdDebugPreview"
         val INVENTORY_TIMEOUT = 10.seconds
         val SDK_REASONS = setOf(
-            "slot_disabled", "platform_blocked", "frequency_capped", "activity_unavailable", "unknown_native_style",
-            "container_required", "no_inventory", "platform_show_error", "closed_before_impression",
-            "released_before_impression",
+            AdErrorReason.SLOT_DISABLED, AdErrorReason.PLATFORM_BLOCKED, AdErrorReason.FREQUENCY_CAPPED,
+            AdErrorReason.ACTIVITY_UNAVAILABLE, AdErrorReason.UNKNOWN_NATIVE_STYLE, AdErrorReason.CONTAINER_REQUIRED,
+            AdErrorReason.NO_INVENTORY, AdErrorReason.PLATFORM_SHOW_ERROR, AdErrorReason.CLOSED_BEFORE_IMPRESSION,
+            AdErrorReason.RELEASED_BEFORE_IMPRESSION, AdErrorReason.ACTIVITY_DESTROYED,
+            AdErrorReason.SHOW_TIMEOUT, AdErrorReason.SHOW_COMPLETION_TIMEOUT,
+            AdErrorReason.NATIVE_IMPRESSION_TIMEOUT, AdErrorReason.POOL_TAKE_TIMEOUT,
         )
     }
 }

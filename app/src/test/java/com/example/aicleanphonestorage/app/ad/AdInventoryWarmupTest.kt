@@ -52,6 +52,7 @@ class AdInventoryWarmupTest {
                 NativeAdPlacements.HOME to false,
                 InterstitialPlacements.NETWORK_SCAN to false,
             ),
+            applySlotSwitch = true,
         )
 
         AdInventoryWarmup().request(config) { format, position -> requests.add(format to position) }
@@ -115,10 +116,10 @@ class AdInventoryWarmupTest {
         val requests = mutableListOf<Pair<AdFormat, String>>()
         val active = mapOf("splash" to true, NativeAdPlacements.HOME to true)
         val splashOnly = units.filterKeys { it.format == AdFormat.OPEN }
-        warmup.request(AdConfig(units = splashOnly, slots = active, defaultSlotEnabled = false)) { format, position ->
+        warmup.request(AdConfig(units = splashOnly, slots = active, applySlotSwitch = true, defaultSlotEnabled = false)) { format, position ->
             requests.add(format to position)
         }
-        warmup.request(AdConfig(units = units, slots = active, defaultSlotEnabled = false)) { format, position ->
+        warmup.request(AdConfig(units = units, slots = active, applySlotSwitch = true, defaultSlotEnabled = false)) { format, position ->
             requests.add(format to position)
         }
 
@@ -136,6 +137,7 @@ class AdInventoryWarmupTest {
                 NativeAdPlacements.HOME to true,
                 InterstitialPlacements.NETWORK_CONFIRM to true,
             ),
+            applySlotSwitch = true,
             defaultSlotEnabled = false,
             enabled = mapOf(Placement(Platform.ADMOB, AdFormat.NATIVE) to false),
         )
