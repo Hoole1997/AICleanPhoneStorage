@@ -6,6 +6,7 @@ import com.remax.ads.AdFormat
 import com.remax.ads.Credentials
 import com.remax.ads.Placement
 import com.remax.ads.Platform
+import com.remax.ads.SlotPolicy
 
 /** 本地广告位沿用各渠道配置，在线覆盖与频控由 ReMax 合并。 */
 internal object AdConfiguration {
@@ -35,14 +36,13 @@ internal object AdConfiguration {
                 BuildConfig.TOPON_NATIVE_ID, BuildConfig.TOPON_REWARDED_ID)
             platform(Platform.MAX, BuildConfig.MAX_SPLASH_ID, BuildConfig.MAX_INTERSTITIAL_ID,
                 BuildConfig.MAX_NATIVE_ID, BuildConfig.MAX_REWARDED_ID)
-        }.filterValues(String::isNotBlank),
+        }.filterValues(String::isNotBlank).mapValues { listOf(it.value) },
         // ReMax 执行加载和展示门槛。空表和缺失位置沿用默认开启，显式关闭在 SDK 内生效。
         // 远程配置只合并位置表，保留这两个宿主参数。
-        applySlotSwitch = true,
-        defaultSlotEnabled = true,
+        slotPolicy = SlotPolicy.Switch(defaultEnabled = true),
     )
 }
 
 /** 供预热选点、界面反馈和埋点使用，实际加载与展示由 ReMax 判定。 */
 internal fun AdConfig.isSlotExplicitlyDisabled(position: String): Boolean =
-    applySlotSwitch && slots?.get(position) == false
+    (slotPolicy as? SlotPolicy.Switch)?.overrides?.get(position) == false

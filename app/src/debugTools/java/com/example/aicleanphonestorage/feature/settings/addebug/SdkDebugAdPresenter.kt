@@ -5,14 +5,16 @@ import android.view.ViewGroup
 import androidx.annotation.MainThread
 import androidx.fragment.app.FragmentActivity
 import com.example.aicleanphonestorage.R
-import com.example.aicleanphonestorage.app.ad.AdConfiguration
 import com.example.aicleanphonestorage.app.ad.AdSdkInitializer
 import com.example.aicleanphonestorage.app.ad.awaitCompletion
 import com.example.aicleanphonestorage.app.ad.awaitPresentableInventoryFailure
 import com.example.aicleanphonestorage.app.ad.canPresentAdIn
+import com.example.aicleanphonestorage.app.ad.renderer.ReMaxNativeRenderer
 import com.example.aicleanphonestorage.core.lifecycle.ForegroundTransitionGuard
 import com.remax.ads.AdDisplayListener
 import com.remax.ads.AdErrorReason
+import com.remax.ads.AdFailure
+import com.remax.ads.AdTarget
 import com.remax.ads.ShowResult
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -45,7 +47,7 @@ internal class SdkDebugAdPresenter {
             if (!activity.canPresentAdIn()) return@withContext activity.getString(R.string.ad_debug_preview_background)
 
             if (format == DebugAdFormat.NATIVE) {
-                val result = slot.show(activity, container, AdConfiguration.NATIVE_STYLE)
+                val result = slot.show(AdTarget.Native(activity, container, ReMaxNativeRenderer))
                 activity.describeRejection(result) ?: activity.getString(R.string.ad_debug_sdk_native_submitted)
             } else {
                 val completion = CompletableDeferred<DisplayCompletion>()
@@ -55,15 +57,15 @@ internal class SdkDebugAdPresenter {
                         completion.complete(DisplayCompletion(rewardEarned = rewardEarned))
                     }
 
-                    override fun onError(reason: String) {
-                        completion.complete(DisplayCompletion(reason, rewardEarned))
+                    override fun onError(failure: AdFailure) {
+                        completion.complete(DisplayCompletion(failure.reason, rewardEarned))
+                    }
+
+                    override fun onReward(label: String, amount: Int) {
+                        rewardEarned = true
                     }
                 }
-                val result = if (format == DebugAdFormat.REWARDED) {
-                    slot.show(activity, displayListener) { _, _ -> rewardEarned = true }
-                } else {
-                    slot.show(activity, displayListener)
-                }
+                val result = slot.show(AdTarget.Fullscreen(activity), displayListener)
                 if (result !is ShowResult.Submitted) {
                     return@withContext requireNotNull(activity.describeRejection(result))
                 }

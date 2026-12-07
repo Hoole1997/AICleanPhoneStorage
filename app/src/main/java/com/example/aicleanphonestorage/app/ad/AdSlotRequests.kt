@@ -8,14 +8,13 @@ import androidx.annotation.MainThread
 import com.example.aicleanphonestorage.app.risk.DeviceRiskRuntime
 import com.remax.ads.AdDisplayListener
 import com.remax.ads.AdErrorReason
+import com.remax.ads.AdFailure
 import com.remax.ads.AdFormat
 import com.remax.ads.AdSlot
+import com.remax.ads.AdTarget
 import com.remax.ads.Event
-import com.remax.ads.LoadListener
-import com.remax.ads.LoadSubscription
 import com.remax.ads.Money
 import com.remax.ads.ShowResult
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.BufferOverflow
@@ -23,7 +22,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** 可展示时返回 null。保留加载等待期间 SDK 下发的 Slot 关闭原因。 */
 @MainThread
@@ -33,24 +31,14 @@ internal suspend fun AdSlot.awaitPresentableInventoryFailure(): AdEntrySkip? {
 }
 
 @MainThread
-internal suspend fun AdSlot.awaitInventoryFailure(): AdEntrySkip? {
-    var subscription: LoadSubscription? = null
-    return try {
-        suspendCancellableCoroutine { continuation ->
-            fun complete(failure: AdEntrySkip?) {
-                if (continuation.isActive) continuation.resume(failure)
-            }
-            subscription = load(object : LoadListener {
-                override fun onReady() = complete(null)
-                override fun onError(reason: String) = complete(
-                    if (reason == AdErrorReason.SLOT_DISABLED) AdEntrySkip.SLOT_DISABLED else AdEntrySkip.INVENTORY_UNAVAILABLE,
-                )
-            })
-        }
-    } finally {
-        subscription?.cancel()
-    }
-}
+internal suspend fun AdSlot.awaitInventoryFailure(): AdEntrySkip? =
+    awaitReady().fold(
+        onSuccess = { null },
+        onFailure = { error ->
+            if ((error as? AdFailure)?.reason == AdErrorReason.SLOT_DISABLED) AdEntrySkip.SLOT_DISABLED
+            else AdEntrySkip.INVENTORY_UNAVAILABLE
+        },
+    )
 
 // 仅传会话 ID，页面销毁时它的等待协程也会停止。
 private val fullscreenCloses = MutableSharedFlow<String>(
@@ -99,12 +87,12 @@ internal suspend fun AdSlot.awaitFullscreen(
         // show() 可能同步触发回调或重入 onPause。只有 Submitted 才终止提交前的等待期限。
         var accepted = false
         val result = try {
-            show(activity, object : AdDisplayListener {
+            show(AdTarget.Fullscreen(activity), object : AdDisplayListener {
                 override fun onImpression(value: Money) {
                     Log.d("CleanAds", "Fullscreen impression: slot=$position")
                 }
                 override fun onClose() = complete(AdHostRelease.LISTENER, "closed")
-                override fun onError(reason: String) = complete(AdHostRelease.SDK_ERROR_CALLBACK, reason)
+                override fun onError(failure: AdFailure) = complete(AdHostRelease.SDK_ERROR_CALLBACK, failure.reason)
             }).also { accepted = it is ShowResult.Submitted }
         } finally {
             request.finishSubmission(accepted)

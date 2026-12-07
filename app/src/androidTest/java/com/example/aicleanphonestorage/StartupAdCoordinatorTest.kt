@@ -31,9 +31,11 @@ import com.remax.ads.Money
 import com.remax.ads.Placement
 import com.remax.ads.Platform
 import com.remax.ads.ReMax
+import com.remax.ads.TestDevices
 import com.remax.ads.spi.AdAdapter
 import com.remax.ads.spi.AdCallbacks
 import com.remax.ads.spi.LoadSpec
+import com.remax.ads.spi.PlatformLoadTiming
 import com.remax.ads.spi.Presentation
 import com.remax.ads.spi.ReadyAd
 import io.docview.push.NotificationDestination
@@ -316,9 +318,9 @@ class StartupAdCoordinatorTest {
             scenario.onActivity { activity ->
                 val adapter = object : AdAdapter {
                     override val platform = Platform.PANGLE
-                    override suspend fun initialize(context: Context, credentials: Credentials) = Unit
+                    override suspend fun initialize(context: Context, credentials: Credentials, testDevices: TestDevices) = Unit
 
-                    override suspend fun load(context: Context, spec: LoadSpec) = object : ReadyAd {
+                    override suspend fun load(context: Context, spec: LoadSpec, timing: PlatformLoadTiming) = object : ReadyAd {
                         override fun present(target: Presentation, callbacks: AdCallbacks) {
                             adCallbacks = callbacks
                             callbacks.impression()
@@ -329,7 +331,7 @@ class StartupAdCoordinatorTest {
                 }
                 val sdk = ReMax.initialize(
                     activity.application,
-                    AdConfig(units = mapOf(Placement(Platform.PANGLE, AdFormat.OPEN) to "fixture")),
+                    AdConfig(units = mapOf(Placement(Platform.PANGLE, AdFormat.OPEN) to listOf("fixture"))),
                     { event, attributes ->
                         if (event == Event.POSITION.wire) session = attributes.getValue("session_id") as String
                         if (event == Event.CLOSE.wire) sdkCloseEvents++

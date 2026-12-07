@@ -1,5 +1,6 @@
 package com.example.aicleanphonestorage.app.ad
 
+import com.remax.ads.AdFailure
 import com.remax.ads.AdFormat
 import com.remax.ads.ShowResult
 import org.junit.Assert.assertEquals
@@ -55,7 +56,7 @@ class AdEntryAttemptTest {
 
     @Test
     fun sdkRejectionAndNoInventoryDoNotProduceAnAppFailureOrWait() {
-        listOf(ShowResult.NoInventory, ShowResult.Rejected("frequency_capped")).forEach { result ->
+        listOf(ShowResult.NoInventory, ShowResult.Rejected(AdFailure.from("frequency_capped"))).forEach { result ->
             val fixture = Fixture(AdFormat.INTERSTITIAL)
             fixture.attempt.handOff(result, awaitRelease = true)
             fixture.attempt.releaseHostWait(AdHostRelease.HOST_CANCELLED)

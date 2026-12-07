@@ -3,6 +3,7 @@ package com.example.aicleanphonestorage.app.ad
 import com.remax.ads.AdConfig
 import com.remax.ads.AdFormat
 import com.remax.ads.Placement
+import com.remax.ads.SlotPolicy
 
 /** 主线程使用。当前项目按平台和广告类型共用单元 ID，仅在出现新的可用单元时重新预热对应类型。 */
 internal class AdInventoryWarmup {
@@ -15,8 +16,9 @@ internal class AdInventoryWarmup {
 
     fun request(config: AdConfig, load: (AdFormat, String) -> Boolean): Set<AdFormat> {
         val submitted = mutableSetOf<AdFormat>()
-        val enabledPositions = config.slots.orEmpty().filterValues { it }.keys
-        val allowUnconfigured = !config.applySlotSwitch || config.defaultSlotEnabled
+        val switch = config.slotPolicy as? SlotPolicy.Switch
+        val enabledPositions = switch?.overrides.orEmpty().filterValues { it }.keys
+        val allowUnconfigured = switch == null || switch.defaultEnabled
 
         // 未配置时用已接入的业务点位启动共享库存，明确关闭的点位不登记预热。
         fun defaultPosition(positions: Iterable<String>): String? =

@@ -7,22 +7,31 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.example.aicleanphonestorage.feature.settings.AboutActivity
 import com.example.aicleanphonestorage.testing.NoHotStartAdsRule
 import com.remax.ads.AdConfig
+import com.remax.ads.AdFailure
 import com.remax.ads.AdFormat
+import com.remax.ads.AdPriceQuote
 import com.remax.ads.AdSlot
+import com.remax.ads.AdTarget
 import com.remax.ads.Credentials
 import com.remax.ads.Event
-import com.remax.ads.LoadListener
 import com.remax.ads.Money
 import com.remax.ads.Placement
 import com.remax.ads.Platform
 import com.remax.ads.ReMax
 import com.remax.ads.ShowResult
+import com.remax.ads.SlotPolicy
+import com.remax.ads.TestDevices
 import com.remax.ads.spi.AdAdapter
 import com.remax.ads.spi.AdCallbacks
 import com.remax.ads.spi.LoadSpec
+import com.remax.ads.spi.PlatformLoadTiming
 import com.remax.ads.spi.Presentation
 import com.remax.ads.spi.ReadyAd
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,11 +49,11 @@ class DeviceRiskAdPresentationTest {
         val blocked = ControlledAdapter(Platform.PANGLE, price = 9.0)
         val allowed = ControlledAdapter(Platform.MAX, price = 1.0)
         val excludedPlatforms = setOf(blocked.platform)
-        val eligible = LoadProbe()
+        val eligible = CopyOnWriteArrayList<String>()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         lateinit var sdk: ReMax
         lateinit var slot: AdSlot
-        val events = mutableListOf<Pair<String, Map<String, Any>>>()
+        val events = CopyOnWriteArrayList<Pair<String, Map<String, Any>>>()
 
         try {
             ActivityScenario.launch(AboutActivity::class.java).use { scenario ->
@@ -52,41 +61,45 @@ class DeviceRiskAdPresentationTest {
                     sdk = ReMax.initialize(
                         activity.application,
                         AdConfig(units = mapOf(
-                            Placement(blocked.platform, AdFormat.OPEN) to "risk_fixture_blocked",
-                            Placement(allowed.platform, AdFormat.OPEN) to "risk_fixture_allowed",
+                            Placement(blocked.platform, AdFormat.OPEN) to listOf("risk_fixture_blocked"),
+                            Placement(allowed.platform, AdFormat.OPEN) to listOf("risk_fixture_allowed"),
                         )),
                         { name, fields -> events += name to fields },
                         adapters = listOf(blocked, allowed),
                     )
                     slot = sdk.appOpen("risk_fixture_splash")
-                    sdk.blockPlatforms(excludedPlatforms)
-                    slot.load(eligible)
+                    sdk.updateConfig { it.copy(blockedPlatforms = excludedPlatforms) }
+                    kotlinx.coroutines.MainScope().launch(Dispatchers.Main.immediate) {
+                        slot.awaitReady()
+                            .onSuccess { eligible += "ready" }
+                            .onFailure { eligible += ((it as? AdFailure)?.reason ?: it.message.orEmpty()) }
+                    }
                     allowed.completeLoad()
                 }
                 instrumentation.waitForIdleSync()
                 scenario.onActivity { activity ->
                     assertEquals(listOf(0, 1), listOf(blocked.loads, allowed.loads))
-                    assertEquals(listOf("ready"), eligible.results)
-                    assertTrue(slot.show(activity) is ShowResult.Submitted)
+                    assertEquals(listOf("ready"), eligible)
+                    assertTrue(slot.show(AdTarget.Fullscreen(activity)) is ShowResult.Submitted)
                     assertEquals(listOf(0, 1), listOf(blocked.presentations, allowed.presentations))
-                    sdk.blockPlatforms(Platform.entries.toSet())
+                    sdk.updateConfig { it.copy(blockedPlatforms = Platform.entries.toSet()) }
                     assertFalse(slot.isReady())
                     val beforeBlockedShow = events.size
-                    assertFalse(slot.show(activity) is ShowResult.Submitted)
-                    assertSdkFailure(events.drop(beforeBlockedShow), "platform_blocked")
+                    assertFalse(slot.show(AdTarget.Fullscreen(activity)) is ShowResult.Submitted)
+                    assertSdkFailureEventually(events, beforeBlockedShow, "platform_blocked")
 
                     val beforeEmptyShow = events.size
-                    assertEquals(ShowResult.NoInventory, sdk.interstitial("empty_fixture").show(activity))
-                    assertSdkFailure(events.drop(beforeEmptyShow), "no_inventory")
+                    assertEquals(ShowResult.NoInventory, sdk.interstitial("empty_fixture").show(AdTarget.Fullscreen(activity)))
+                    assertSdkFailureEventually(events, beforeEmptyShow, "no_inventory")
 
-                    sdk.blockPlatforms(setOf(allowed.platform))
+                    sdk.updateConfig { it.copy(blockedPlatforms = setOf(allowed.platform)) }
                     slot.load()
                     blocked.completeLoad()
                 }
                 instrumentation.waitForIdleSync()
                 scenario.onActivity { activity ->
                     assertTrue(slot.isReady())
-                    assertTrue(slot.show(activity) is ShowResult.Submitted)
+                    assertTrue(slot.show(AdTarget.Fullscreen(activity)) is ShowResult.Submitted)
                     assertEquals(listOf(1, 1), listOf(blocked.presentations, allowed.presentations))
                 }
             }
@@ -102,13 +115,12 @@ class DeviceRiskAdPresentationTest {
         val adapter = ControlledAdapter(Platform.PANGLE, price = 1.0)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val config = AdConfig(
-            units = mapOf(Placement(Platform.PANGLE, AdFormat.OPEN) to "slot_fixture_unit"),
-            applySlotSwitch = true,
-            defaultSlotEnabled = true,
+            units = mapOf(Placement(Platform.PANGLE, AdFormat.OPEN) to listOf("slot_fixture_unit")),
+            slotPolicy = SlotPolicy.Switch(defaultEnabled = true),
         )
-        val local = LoadProbe()
-        val closed = LoadProbe()
-        val events = mutableListOf<Pair<String, Map<String, Any>>>()
+        val local = CopyOnWriteArrayList<String>()
+        val closed = CopyOnWriteArrayList<String>()
+        val events = CopyOnWriteArrayList<Pair<String, Map<String, Any>>>()
         lateinit var sdk: ReMax
         lateinit var slot: AdSlot
 
@@ -121,47 +133,52 @@ class DeviceRiskAdPresentationTest {
                         adapters = listOf(adapter),
                     )
                     slot = sdk.appOpen("splash")
-                    slot.load(local)
+                    kotlinx.coroutines.MainScope().launch(Dispatchers.Main.immediate) {
+                        slot.awaitReady()
+                            .onSuccess { local += "ready" }
+                            .onFailure { local += ((it as? AdFailure)?.reason ?: it.message.orEmpty()) }
+                    }
                     adapter.completeLoad()
                 }
                 instrumentation.waitForIdleSync()
                 scenario.onActivity { activity ->
-                    assertEquals(listOf("ready"), local.results)
+                    assertEquals(listOf("ready"), local)
                     assertEquals(1, adapter.loads)
                     assertTrue(slot.isReady())
 
-                    sdk.applyConfig(config.copy(slots = mapOf("splash" to false)))
+                    sdk.applyConfig(config.copy(slotPolicy = SlotPolicy.Switch(overrides = mapOf("splash" to false), defaultEnabled = true)))
                     assertFalse(slot.isReady())
-                    slot.load(closed)
+                    kotlinx.coroutines.MainScope().launch(Dispatchers.Main.immediate) {
+                        slot.awaitReady()
+                            .onSuccess { closed += "ready" }
+                            .onFailure { closed += ((it as? AdFailure)?.reason ?: it.message.orEmpty()) }
+                    }
                     val beforeBlockedShow = events.size
-                    assertEquals(ShowResult.Rejected("slot_disabled"), slot.show(activity))
-                    assertSdkFailure(events.drop(beforeBlockedShow), "slot_disabled")
+                    assertEquals(ShowResult.Rejected(AdFailure.from("slot_disabled")), slot.show(AdTarget.Fullscreen(activity)))
+                    assertSdkFailureEventually(events, beforeBlockedShow, "slot_disabled")
                     assertEquals(0, adapter.presentations)
 
                     // 位置重新变为缺省时可复用有效库存；先前已关闭的加载订阅仍应收拒绝。
-                    sdk.applyConfig(config.copy(slots = mapOf("unrelated" to false)))
+                    sdk.applyConfig(config.copy(slotPolicy = SlotPolicy.Switch(overrides = mapOf("unrelated" to false), defaultEnabled = true)))
                     assertTrue(slot.isReady())
                 }
                 instrumentation.waitForIdleSync()
                 scenario.onActivity {
-                    assertEquals(listOf("slot_disabled"), closed.results)
+                    assertEquals(listOf("slot_disabled"), closed)
                     assertEquals(1, adapter.loads)
                 }
             }
         } finally { adapter.completeLoad() }
     }
 
-    private fun assertSdkFailure(events: List<Pair<String, Map<String, Any>>>, reason: String) {
-        assertEquals(listOf(Event.POSITION.wire, Event.SHOW_FAIL.wire), events.map { it.first })
-        val session = events.first().second.getValue("session_id")
-        assertEquals(session, events.last().second["session_id"])
-        assertEquals(reason, events.last().second["reason"])
-    }
-
-    private class LoadProbe : LoadListener {
-        val results = mutableListOf<String>()
-        override fun onReady() { results += "ready" }
-        override fun onError(reason: String) { results += reason }
+    private fun assertSdkFailureEventually(events: List<Pair<String, Map<String, Any>>>, startIndex: Int, reason: String) {
+        val deadline = System.currentTimeMillis() + 3_000L
+        while (events.size < startIndex + 2 && System.currentTimeMillis() < deadline) Thread.sleep(10L)
+        val slice = events.drop(startIndex)
+        assertEquals(listOf(Event.POSITION.wire, Event.SHOW_FAIL.wire), slice.map { it.first })
+        val session = slice.first().second.getValue("session_id")
+        assertEquals(session, slice.last().second["session_id"])
+        assertEquals(reason, slice.last().second["reason"])
     }
 
     private class ControlledAdapter(
@@ -174,13 +191,13 @@ class DeviceRiskAdPresentationTest {
         var presentations = 0
             private set
 
-        override suspend fun initialize(context: Context, credentials: Credentials) = Unit
+        override suspend fun initialize(context: Context, credentials: Credentials, testDevices: TestDevices) = Unit
 
-        override suspend fun load(context: Context, spec: LoadSpec): ReadyAd {
+        override suspend fun load(context: Context, spec: LoadSpec, timing: PlatformLoadTiming): ReadyAd {
             loads++
             loaded.await()
             return object : ReadyAd {
-                override val price = this@ControlledAdapter.price
+                override fun readPriceQuote() = AdPriceQuote(this@ControlledAdapter.price)
 
                 override fun present(target: Presentation, callbacks: AdCallbacks) {
                     presentations++

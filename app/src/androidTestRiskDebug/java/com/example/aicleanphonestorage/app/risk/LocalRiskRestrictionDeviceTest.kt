@@ -5,13 +5,17 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.aicleanphonestorage.BuildConfig
 import com.remax.ads.AdConfig
+import com.remax.ads.AdFormat
 import com.remax.ads.Credentials
 import com.remax.ads.EventSink
 import com.remax.ads.Platform
 import com.remax.ads.ReMax
+import com.remax.ads.Slot
+import com.remax.ads.TestDevices
 import com.remax.ads.spi.AdAdapter
 import com.remax.ads.spi.AdCallbacks
 import com.remax.ads.spi.LoadSpec
+import com.remax.ads.spi.PlatformLoadTiming
 import com.remax.ads.spi.Presentation
 import com.remax.ads.spi.ReadyAd
 import java.util.concurrent.CopyOnWriteArrayList
@@ -213,7 +217,9 @@ private class InMemoryReMaxGate(context: Context) {
         context,
         AdConfig(
             credentials = mapOf(Platform.ADMOB to Credentials(appId = "ca-app-pub-3940256099942544~3347511713")),
-            resolveUnit = { slot, platform -> testPlacement(platform).takeIf { it == slot.position } },
+            slotOverrides = Platform.entries.associate { platform ->
+                Slot(AdFormat.OPEN, testPlacement(platform)) to mapOf(platform to listOf(testPlacement(platform)))
+            },
         ),
         EventSink { _, _ -> },
         adapters = Platform.entries.map(::FixtureAdapter),
@@ -226,7 +232,7 @@ private class InMemoryReMaxGate(context: Context) {
 
     fun updateRestriction(platform: Platform, restricted: Boolean): Boolean {
         blocked.update { current -> if (restricted) current + platform else current - platform }
-        sdk.blockPlatforms(blocked.value)
+        sdk.updateConfig { it.copy(blockedPlatforms = blocked.value) }
         return true
     }
 
@@ -237,9 +243,9 @@ private class InMemoryReMaxGate(context: Context) {
     private fun testPlacement(platform: Platform) = "risk_fixture_${platform.name}"
 
     private class FixtureAdapter(override val platform: Platform) : AdAdapter {
-        override suspend fun initialize(context: Context, credentials: Credentials) = Unit
+        override suspend fun initialize(context: Context, credentials: Credentials, testDevices: TestDevices) = Unit
 
-        override suspend fun load(context: Context, spec: LoadSpec): ReadyAd = object : ReadyAd {
+        override suspend fun load(context: Context, spec: LoadSpec, timing: PlatformLoadTiming): ReadyAd = object : ReadyAd {
             override fun present(target: Presentation, callbacks: AdCallbacks) {
                 error("Risk eligibility tests only inspect preloaded inventory")
             }

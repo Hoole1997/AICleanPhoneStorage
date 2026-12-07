@@ -7,7 +7,6 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.aicleanphonestorage.BuildConfig
 import com.example.aicleanphonestorage.app.CleanApplication
-import com.example.aicleanphonestorage.app.ad.renderer.ReMaxNativeRenderer
 import com.example.aicleanphonestorage.app.risk.DeviceRiskRuntime
 import com.google.firebase.FirebaseApp
 import com.remax.ads.AdFormat
@@ -19,10 +18,12 @@ import com.remax.config.remote.RemoteConfig
 import io.docview.push.NotificationRuntimeOwner
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import net.corekit.core.controller.ChannelUserController
 import net.corekit.core.utils.ConfigRemoteManager
 import java.util.concurrent.atomic.AtomicBoolean
@@ -39,6 +40,7 @@ internal object AdSdkInitializer {
     var ads: ReMax? = null
         private set
     private var debugBlockedPlatforms: Set<Platform> = emptySet()
+    private val blockedPlatforms = MutableStateFlow<Set<Platform>>(emptySet())
     private val paid = MutableStateFlow(false)
     private val warmup = AdInventoryWarmup()
     private val appliedConfig = MutableStateFlow(0L)
@@ -94,25 +96,39 @@ internal object AdSdkInitializer {
 
                 ReMax.logEnabled = BuildConfig.DEBUG
                 val base = AdConfiguration.base
-                val remote = RemoteConfig(application, object : ConfigSource {
-                    override fun read(key: String): String? = firebase?.read(key)
-                    override suspend fun refresh() {
-                        // 没有 Firebase 时，ReMax 的后台刷新走失败回退，保留此前的有效缓存。
-                        checkNotNull(firebase) { "Firebase Remote Config unavailable" }
-                        if (ConfigRemoteManager.isInitialized()) return
-                        // 失败或超时保留 ReMax 缓存，不把激活前缺失的值误认为线上清空。
-                        check(withTimeoutOrNull(5_000L) { remoteRevision.first { it > 0 } } != null) {
-                            "Core Firebase config not activated"
-                        }
-                    }
-                })
                 var appliedPaid = paid.value
-                val sdk = remote.initialize(
-                    base, ReMaxEventSink(application), paid = appliedPaid,
-                    renderers = mapOf(AdConfiguration.NATIVE_STYLE to ReMaxNativeRenderer),
+                val remote = RemoteConfig(
+                    application,
+                    base = base,
+                    paid = appliedPaid,
+                    source = object : ConfigSource {
+                        override fun read(key: String): String? = firebase?.read(key)
+                        override suspend fun refresh() {
+                            // 没有 Firebase 时，ReMax 的后台刷新走失败回退，保留此前的有效缓存。
+                            checkNotNull(firebase) { "Firebase Remote Config unavailable" }
+                            if (ConfigRemoteManager.isInitialized()) return
+                            // 失败或超时保留 ReMax 缓存，不把激活前缺失的值误认为线上清空。
+                            check(withTimeoutOrNull(5_000L) { remoteRevision.first { it > 0 } } != null) {
+                                "Core Firebase config not activated"
+                            }
+                        }
+                    },
+                )
+                remote.start()
+                applyPlatformRestrictions(DeviceRiskRuntime.blockedPlatforms.value)
+                val combinedConfig = combine(remote.config, blockedPlatforms) { cfg, blocked ->
+                    if (cfg.blockedPlatforms == blocked) cfg else cfg.copy(blockedPlatforms = blocked)
+                }.stateIn(
+                    scope,
+                    SharingStarted.Eagerly,
+                    remote.config.value.copy(blockedPlatforms = blockedPlatforms.value),
+                )
+                val sdk = ReMax.initialize(
+                    application,
+                    combinedConfig,
+                    ReMaxEventSink(application),
                 )
                 ads = sdk
-                applyPlatformRestrictions(DeviceRiskRuntime.blockedPlatforms.value)
                 current.value = AdInitializationState.READY
                 Log.i(TAG, "SDK initialization: READY ReMax ${ReMax.VERSION}")
                 startWarmup(sdk)
@@ -120,8 +136,8 @@ internal object AdSdkInitializer {
                 combine(remoteRevision, paid) { revision, channel -> revision to channel }.collect { (revision, channel) ->
                     try {
                         val channelChanged = channel != appliedPaid
-                        if (revision > 0) remote.apply(sdk, channel)
-                        else if (channelChanged) remote.refresh(sdk, base, channel)
+                        if (revision > 0) remote.apply(channel)
+                        else if (channelChanged) remote.refresh(paid = channel)
                         else return@collect
                         appliedPaid = channel
                         if (channelChanged) warmup.reset()
@@ -200,7 +216,11 @@ internal object AdSdkInitializer {
 
     // ReMax 替换整组屏蔽平台。XM、调试筛选和 SDK 初始化均在主线程使用同一出口。
     private fun applyPlatformRestrictions(riskBlocked: Set<Platform>) {
-        ads?.blockPlatforms(riskBlocked + debugBlockedPlatforms)
+        val blocked = riskBlocked + debugBlockedPlatforms
+        blockedPlatforms.value = blocked
+        ads?.updateConfig { current ->
+            if (current.blockedPlatforms == blocked) current else current.copy(blockedPlatforms = blocked)
+        }
     }
 
     private fun refreshConfiguration(application: Application) {
