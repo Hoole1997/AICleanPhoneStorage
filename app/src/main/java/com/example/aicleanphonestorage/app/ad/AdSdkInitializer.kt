@@ -188,12 +188,14 @@ internal object AdSdkInitializer {
 
     private fun requestWarmup(sdk: ReMax): Set<AdFormat> = warmup.request(sdk.config) { format, position ->
         try {
-            when (format) {
+            val slot = when (format) {
                 AdFormat.OPEN -> sdk.appOpen(position)
                 AdFormat.INTERSTITIAL -> sdk.interstitial(position)
                 AdFormat.NATIVE -> sdk.native(position)
                 AdFormat.REWARDED -> sdk.rewarded(position)
-            }.load()
+                AdFormat.BANNER -> return@request false
+            }
+            slot.load()
             Log.d(TAG, "Ad warmup requested: format=${format.wire} slot=$position")
             true
         } catch (error: RuntimeException) {
