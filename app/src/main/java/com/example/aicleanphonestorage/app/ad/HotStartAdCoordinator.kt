@@ -3,6 +3,7 @@ package com.example.aicleanphonestorage.app.ad
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -89,7 +90,20 @@ internal class HotStartAdCoordinator(
                 val eligibilitySkip = if (eligible == null) HotStartAdEligibility.rejection()
                 else if (!eligible.invoke()) AdEntrySkip.HOT_START_NOT_READY else null
                 if (eligibilitySkip != null) {
-                    opportunity.skip(eligibilitySkip)
+                    if (eligibilitySkip == AdEntrySkip.HOT_START_NOT_READY) {
+                        val target = candidate.get()
+                        val lifecycle = (target as? LifecycleOwner)?.lifecycle?.currentState
+                        val validHost = target is FragmentActivity &&
+                            resumed.get() === target &&
+                            !target.isFinishing && !target.isDestroyed &&
+                            !blocked() &&
+                            lifecycle?.isAtLeast(Lifecycle.State.RESUMED) == true
+                        if (!validHost || !target.reportUnreadySplashToSdk("splash", opportunity)) {
+                            opportunity.skip(eligibilitySkip)
+                        }
+                    } else {
+                        opportunity.skip(eligibilitySkip)
+                    }
                     HotStartAdLog.event("entry_skipped cycle=$attempt reason=eligibility_rejected see=eligibility_decision")
                     return@launch
                 }

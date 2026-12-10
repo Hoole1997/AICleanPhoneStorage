@@ -1,10 +1,12 @@
 package com.example.aicleanphonestorage.app.ad
 
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.isVisible
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.aicleanphonestorage.app.ad.renderer.ReMaxNativeRenderer
 import com.example.aicleanphonestorage.app.risk.DeviceRiskRuntime
@@ -24,6 +26,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private val NATIVE_PREPARATION_TIMEOUT = 5.seconds
 private val INTERSTITIAL_PREPARATION_TIMEOUT = 15.seconds
+private const val WINDOW_RECOVERY_TIMEOUT_MS = 1_000L
+
+private fun remainingMillis(deadlineMs: Long): Long =
+    (deadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
 
 internal fun FragmentActivity.loadNative(
     positionName: String,
@@ -46,20 +52,26 @@ internal fun FragmentActivity.loadNative(
 }
 
 private suspend fun FragmentActivity.showNative(position: String, container: ViewGroup, attempt: AdEntryAttempt): Boolean {
-    val slot = withTimeoutOrNull(NATIVE_PREPARATION_TIMEOUT) {
-        val native = awaitAds(position, attempt)?.native(position) ?: return@withTimeoutOrNull null
-        attempt.timeoutReason = AdEntrySkip.INVENTORY_TIMEOUT
-        val failure = native.awaitPresentableInventoryFailure()
-        if (failure != null) {
-            attempt.skip(failure)
-            return@withTimeoutOrNull null
-        }
-        if (awaitPresentationWindow(attempt, container)) native else null
+    val deadline = SystemClock.elapsedRealtime() + NATIVE_PREPARATION_TIMEOUT.inWholeMilliseconds
+    val ads = withTimeoutOrNull(remainingMillis(deadline)) {
+        awaitAds(position, attempt)
     } ?: return attempt.skip(attempt.timeoutReason)
-
+    val native = ads.native(position)
+    attempt.timeoutReason = AdEntrySkip.INVENTORY_TIMEOUT
+    val failure = withTimeoutOrNull(remainingMillis(deadline)) {
+        native.awaitPresentableInventoryFailure()
+    }
+    if (failure == AdEntrySkip.SLOT_DISABLED) return attempt.skip(AdEntrySkip.SLOT_DISABLED)
+    if (native.isReady()) {
+        val windowReady = withTimeoutOrNull(remainingMillis(deadline).coerceAtLeast(WINDOW_RECOVERY_TIMEOUT_MS)) {
+            awaitPresentationWindow(attempt, container)
+        } == true
+        if (!windowReady) return attempt.skip(attempt.timeoutReason)
+    }
     currentCoroutineContext().ensureActive()
     if (!canPresentAdIn(container)) return attempt.skip(AdEntrySkip.WINDOW_UNAVAILABLE)
-    return slot.show(AdTarget.Native(this, container, ReMaxNativeRenderer), object : AdDisplayListener {
+    // 无库存或等待超时仍交给 SDK show()，由 SDK 统一记录本次 ad_position 与 ad_show_fail。
+    return native.show(AdTarget.Native(this, container, ReMaxNativeRenderer), object : AdDisplayListener {
         override fun onError(failure: AdFailure) {
             // SDK 替换旧广告也会触发释放回调。容器的主动释放由页面协调器管理。
             if (failure.reason != AdErrorReason.RELEASED_BEFORE_IMPRESSION) container.visibility = View.GONE
@@ -70,32 +82,37 @@ private suspend fun FragmentActivity.showNative(position: String, container: Vie
 internal fun FragmentActivity.loadInterstitial(positionName: String, startupId: String? = null, call: (Boolean) -> Unit) =
     launchInterstitialRequest(positionName, call, startupId) { loading, attempt ->
         // SDK 就绪、库存与窗口焦点共用同一段插屏准备预算。
-        val slot = withTimeoutOrNull(INTERSTITIAL_PREPARATION_TIMEOUT) {
-            val ads = awaitAds(positionName, attempt) ?: return@withTimeoutOrNull null
-            val interstitial = ads.interstitial(positionName)
-            if (!awaitPresentationWindow(attempt)) return@withTimeoutOrNull null
-            // 等焦点期间配置可能关闭广告位，避免为它创建加载框或登记待加载请求。
-            if (ads.config.isSlotExplicitlyDisabled(positionName)) {
-                attempt.skip(AdEntrySkip.SLOT_DISABLED)
-                return@withTimeoutOrNull null
-            }
-            attempt.timeoutReason = AdEntrySkip.INVENTORY_TIMEOUT
+        val deadline = SystemClock.elapsedRealtime() + INTERSTITIAL_PREPARATION_TIMEOUT.inWholeMilliseconds
+        val ads = withTimeoutOrNull(remainingMillis(deadline)) {
+            awaitAds(positionName, attempt)
+        } ?: return@launchInterstitialRequest attempt.skip(attempt.timeoutReason)
+        val interstitial = ads.interstitial(positionName)
+        val initialWindow = withTimeoutOrNull(remainingMillis(deadline)) {
+            awaitPresentationWindow(attempt)
+        } == true
+        if (!initialWindow) return@launchInterstitialRequest attempt.skip(attempt.timeoutReason)
+        attempt.timeoutReason = AdEntrySkip.INVENTORY_TIMEOUT
+        val inventoryWaitMs = remainingMillis(deadline)
+        val failure = if (inventoryWaitMs > 0L) {
             if (!interstitial.isReady()) {
                 loading.show()
                 attempt.loadingShown = loading.isShowing
             }
-            val failure = interstitial.awaitPresentableInventoryFailure()
-            if (failure != null) {
-                attempt.skip(failure)
-                return@withTimeoutOrNull null
+            withTimeoutOrNull(inventoryWaitMs) {
+                interstitial.awaitPresentableInventoryFailure()
             }
-            loading.hide()
-            if (awaitPresentationWindow(attempt)) interstitial else null
-        } ?: return@launchInterstitialRequest attempt.skip(attempt.timeoutReason)
+        } else null
+        loading.hide()
+        if (failure == AdEntrySkip.SLOT_DISABLED) return@launchInterstitialRequest attempt.skip(AdEntrySkip.SLOT_DISABLED)
+        // 关闭加载框后焦点异步回到宿主窗口；即使准备预算耗尽，也留短暂窗口恢复焦点再交由 SDK 结算。
+        val windowReady = withTimeoutOrNull(remainingMillis(deadline).coerceAtLeast(WINDOW_RECOVERY_TIMEOUT_MS)) {
+            awaitPresentationWindow(attempt)
+        } == true
+        if (!windowReady) return@launchInterstitialRequest attempt.skip(attempt.timeoutReason)
 
         val request = FullscreenAdRequest(canPresent = { canPresentAdIn() })
         loading.request = request
-        slot.awaitFullscreen(this@loadInterstitial, request, positionName, attempt)
+        interstitial.awaitFullscreen(this@loadInterstitial, request, positionName, attempt)
     }
 
 internal fun FragmentActivity.loadSplash(
@@ -135,16 +152,24 @@ private suspend fun FragmentActivity.showSplash(
         slot.awaitPresentableInventoryFailure()
     } else {
         DeviceRiskRuntime.awaitInitialDecision()
-        when {
-            slot.isReady() -> null
-            ads.config.isSlotExplicitlyDisabled(position) -> AdEntrySkip.SLOT_DISABLED
-            else -> AdEntrySkip.HOT_START_NOT_READY
-        }
+        if (ads.config.isSlotExplicitlyDisabled(position)) AdEntrySkip.SLOT_DISABLED else null
     }
-    if (failure != null) return attempt.skip(failure)
+    if (failure == AdEntrySkip.SLOT_DISABLED) return attempt.skip(AdEntrySkip.SLOT_DISABLED)
     if (!awaitPresentationWindow(attempt)) return false
 
     return slot.awaitFullscreen(this, request, position, attempt)
+}
+
+/** 超时或热启动无库存时不拉起开屏页，仅在确无可用库存时交由 SDK 记录本次 ad_position 与 ad_show_fail。 */
+internal fun FragmentActivity.reportUnreadySplashToSdk(position: String, attempt: AdEntryAttempt): Boolean {
+    val ads = AdSdkInitializer.ads ?: return false
+    if (ads.config.isSlotExplicitlyDisabled(position)) return false
+    if (isFinishing || isDestroyed || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return false
+    val slot = ads.appOpen(position)
+    if (slot.isReady()) return false
+    val result = slot.show(AdTarget.Fullscreen(this))
+    attempt.handOff(result)
+    return true
 }
 
 private suspend fun awaitAds(position: String, attempt: AdEntryAttempt): ReMax? {

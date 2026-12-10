@@ -46,12 +46,10 @@ private val fullscreenCloses = MutableSharedFlow<String>(
     onBufferOverflow = BufferOverflow.DROP_OLDEST,
 )
 private val fullscreenCloseHandler = Handler(Looper.getMainLooper())
-private var fullscreenInProgress = false
 
 internal fun publishFullscreenClose(event: String, attributes: Map<String, Any>) {
     if (event != Event.CLOSE.wire || attributes["ad_format"] == AdFormat.NATIVE.wire) return
     val sessionId = attributes["session_id"] as? String ?: return
-    // alpha03 已恢复宿主回调。保留旧版本的事件兜底，等 SDK 处理完当前消息后再尝试续接。
     fullscreenCloseHandler.post { fullscreenCloses.tryEmit(sessionId) }
 }
 
@@ -69,6 +67,7 @@ internal suspend fun <T> ShowResult.Submitted.awaitCompletion(
     try { terminal.await() } finally { closeEvent.cancel() }
 }
 
+/** 全屏展示提交与终态等待；平台漏回调关闭的自愈与过期会话收尾已由 ReMax SDK 1.0.0-rc08 内部托管。 */
 @MainThread
 internal suspend fun AdSlot.awaitFullscreen(
     activity: Activity,
@@ -76,9 +75,7 @@ internal suspend fun AdSlot.awaitFullscreen(
     position: String,
     attempt: AdEntryAttempt? = null,
 ): Boolean = coroutineScope {
-    if (fullscreenInProgress) return@coroutineScope attempt?.skip(AdEntrySkip.FULLSCREEN_BUSY) ?: false
     if (!request.beginSubmission()) return@coroutineScope attempt?.skip(AdEntrySkip.SUBMISSION_BLOCKED) ?: false
-    fullscreenInProgress = true
     val terminal = CompletableDeferred<AdHostRelease>()
     fun complete(path: AdHostRelease, reason: String) {
         if (terminal.complete(path)) Log.d("CleanAds", "Fullscreen terminal: slot=$position reason=$reason")
@@ -92,7 +89,11 @@ internal suspend fun AdSlot.awaitFullscreen(
                     Log.d("CleanAds", "Fullscreen impression: slot=$position")
                 }
                 override fun onClose() = complete(AdHostRelease.LISTENER, "closed")
-                override fun onError(failure: AdFailure) = complete(AdHostRelease.SDK_ERROR_CALLBACK, failure.reason)
+                override fun onError(failure: AdFailure) {
+                    val path = if (failure.reason == AdErrorReason.HOST_RESUMED) AdHostRelease.HOST_RESUMED
+                    else AdHostRelease.SDK_ERROR_CALLBACK
+                    complete(path, failure.reason)
+                }
             }).also { accepted = it is ShowResult.Submitted }
         } finally {
             request.finishSubmission(accepted)
@@ -121,7 +122,6 @@ internal suspend fun AdSlot.awaitFullscreen(
     } finally {
         attempt?.releaseHostWait(AdHostRelease.HOST_CANCELLED)
         terminal.cancel()
-        fullscreenInProgress = false
     }
 }
 

@@ -14,6 +14,7 @@ import com.example.aicleanphonestorage.app.ad.FullscreenAdRequest
 import com.example.aicleanphonestorage.app.ad.HotStartAdLog
 import com.example.aicleanphonestorage.app.ad.canPresentAdIn
 import com.example.aicleanphonestorage.app.ad.loadSplash
+import com.example.aicleanphonestorage.app.ad.reportUnreadySplashToSdk
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
@@ -129,6 +130,9 @@ internal class StartupAdCoordinator(
         }
         active.gate.cancelBeforeShow()
         activeRequest = null
+        if (deadline.reason == StartupAdWaitEnd.TIME_LIMIT && active.entry.timeoutReason == AdEntrySkip.INVENTORY_TIMEOUT) {
+            activity.reportUnreadySplashToSdk(PLACEMENT, active.entry)
+        }
         active.entry.skip(deadline.skipReason(active.entry))
         android.util.Log.d("CleanAds", "Startup splash: cancelled before submission reason=${deadline.reason}")
         // 先让门闩拒绝迟到的展示，再锁定业务终态。协程取消回调只能命中旧编号。

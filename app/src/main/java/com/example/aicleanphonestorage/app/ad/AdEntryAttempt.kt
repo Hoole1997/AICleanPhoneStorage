@@ -34,6 +34,7 @@ internal enum class AdHostRelease(val wire: String) {
     LISTENER("listener"),
     SDK_CLOSE_EVENT("sdk_close_event"),
     SDK_ERROR_CALLBACK("sdk_error_callback"),
+    HOST_RESUMED("host_resumed"),
     HOST_CANCELLED("host_cancelled"),
 }
 
